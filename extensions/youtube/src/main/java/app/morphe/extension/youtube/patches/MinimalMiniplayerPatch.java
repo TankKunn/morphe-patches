@@ -55,6 +55,7 @@ import java.util.List;
 import app.morphe.extension.shared.Logger;
 import app.morphe.extension.shared.ResourceType;
 import app.morphe.extension.shared.ResourceUtils;
+import app.morphe.extension.shared.StringRef;
 import app.morphe.extension.shared.Utils;
 import app.morphe.extension.shared.patches.VideoFormat;
 import app.morphe.extension.shared.settings.preference.SeekBarPreference;
@@ -64,6 +65,8 @@ import app.morphe.extension.shared.ui.ViewAnimations;
 import app.morphe.extension.shared.ui.glass.GlassBackdrop;
 import app.morphe.extension.shared.ui.glass.GlassCapsuleDrawable;
 import app.morphe.extension.youtube.patches.originaltitles.RestoreOriginalTitlesPatch;
+import app.morphe.extension.youtube.patches.playback.PlaybackSessionPatch;
+import app.morphe.extension.youtube.patches.playback.RestoredMiniplayerLabel;
 import app.morphe.extension.youtube.settings.Settings;
 import app.morphe.extension.youtube.shared.PlayerType;
 import app.morphe.extension.youtube.shared.ShortsPlayerState;
@@ -224,6 +227,7 @@ public final class MinimalMiniplayerPatch {
     private static boolean listenersInstalled;
     private static boolean ticking;
     private static boolean playing;
+    private static boolean restoreBadgeShown;
     private static boolean morphing;
     private static float contentAlpha = 1f;
 
@@ -242,6 +246,12 @@ public final class MinimalMiniplayerPatch {
      */
     @Nullable
     private static Drawable barFill;
+
+    /**
+     * The part of the player the video is drawn in while the player slides, with the glass bar.
+     */
+    private static final Rect slideClipBounds = new Rect();
+    private static boolean slideClipped;
 
     /**
      * Set while pushing bounds of our own, which come back through the hook that reads them.
@@ -362,6 +372,7 @@ public final class MinimalMiniplayerPatch {
             }
             
             subtitleRef = new WeakReference<>(subtitle);
+            restoreBadgeShown = false;
 
             ImageView playPause = Utils.getChildViewByResourceName(controlsLayout, "floaty_play_pause_button");
             playPauseRef = new WeakReference<>(playPause);
@@ -395,16 +406,14 @@ public final class MinimalMiniplayerPatch {
                 startAfterVideo(subtitleBar);
 
                 // Taken again for each new layout, as the theme may have changed.
+                // The glass bar has no fill, see updateBarFill().
                 if (barFill != null) {
                     barFill.setBounds(0, 0, 0, 0);
                     barFill = null;
                 }
                 View barContainer = barContainerRef.get();
                 Drawable barBackground = barContainer != null ? barContainer.getBackground() : null;
-                if (barBackground instanceof GlassCapsuleDrawable) {
-                    barBackground = glassOriginalBackground;
-                }
-                if (barBackground != null && barBackground.getConstantState() != null) {
+                if (!GLASS && barBackground != null && barBackground.getConstantState() != null) {
                     barFill = barBackground.getConstantState().newDrawable();
                 }
             } else {
@@ -1371,7 +1380,7 @@ public final class MinimalMiniplayerPatch {
             }
 
             if (uncover) {
-                watchPlayer.setClipBounds(null);
+                watchPlayer.setClipBounds(slideClipped ? slideClipBounds : null);
                 roundVideo(watchPlayer, null, 0);
                 return;
             }
@@ -1695,18 +1704,36 @@ public final class MinimalMiniplayerPatch {
      * whatever the theme is. The bar background goes over that, so the bar has the same color
      * from the start of the slide to the end of the morph.
      * <p>
+     * The glass bar is see-through, so the page shows beside the video instead, and the black
+     * part of the player is clipped away. Once the player stops sliding, {@link #updateVideoClip()}
+     * sets the clip of the bar, or removes the clip.
+     * <p>
      * Taken from the view and not the bounds, which only say where the slide ends. YouTube
      * moves the player and the video towards there together, so the video stays 16:9.
      */
     private static void updateBarFill(View watchPlayer) {
-        if (barFill == null) return;
+        if (barFill == null && !GLASS) return;
 
         final int width = watchPlayer.getWidth();
         final int height = watchPlayer.getHeight();
         final int videoWidth = videoWidthFor(height);
+        final boolean besideVideo = PlayerType.getCurrent() == PlayerType.WATCH_WHILE_SLIDING_MINIMIZED_MAXIMIZED
+                && height > 0 && width > videoWidth;
 
-        if (PlayerType.getCurrent() != PlayerType.WATCH_WHILE_SLIDING_MINIMIZED_MAXIMIZED
-                || height <= 0 || width <= videoWidth) {
+        if (GLASS) {
+            slideClipped = besideVideo;
+            if (besideVideo) {
+                if (Utils.isRightToLeftLocale()) {
+                    slideClipBounds.set(width - videoWidth, 0, width, height);
+                } else {
+                    slideClipBounds.set(0, 0, videoWidth, height);
+                }
+                watchPlayer.setClipBounds(slideClipBounds);
+            }
+            return;
+        }
+
+        if (!besideVideo) {
             barFill.setBounds(0, 0, 0, 0);
         } else if (Utils.isRightToLeftLocale()) {
             barFill.setBounds(0, 0, width - videoWidth, height);
@@ -1732,6 +1759,8 @@ public final class MinimalMiniplayerPatch {
 
         if (barFill != null) {
             watchPlayer.getOverlay().add(barFill);
+        }
+        if (barFill != null || (GLASS && getCurrentMiniplayerType() == MINIMAL_BAR)) {
             watchPlayer.removeOnLayoutChangeListener(watchPlayerLayoutListener);
             watchPlayer.addOnLayoutChangeListener(watchPlayerLayoutListener);
         }
@@ -1769,7 +1798,16 @@ public final class MinimalMiniplayerPatch {
         }
 
         TextView subtitle = subtitleRef.get();
-        if (setText(subtitle, channelName)) {
+        boolean restored = PlaybackSessionPatch.showRestoredMiniplayer(PlayerType.getCurrent());
+        if (subtitle != null && restored != restoreBadgeShown) {
+            restoreBadgeShown = restored;
+            if (subtitle.getParent() instanceof View bar && HIDE_TITLE) {
+                bar.setVisibility(restored ? View.VISIBLE : View.GONE);
+            }
+            RestoredMiniplayerLabel.setBadge(subtitle, restored);
+            updatePlayPauseIcon(false);
+        }
+        if (setText(subtitle, restored ? RestoredMiniplayerLabel.resumeLabel() : channelName)) {
             subtitle.setVisibility(View.VISIBLE);
         }
     }
@@ -1784,6 +1822,10 @@ public final class MinimalMiniplayerPatch {
         return true;
     }
 
+    public static void refreshPlaybackButton() {
+        if (ENABLED) updatePlayPauseIcon(false);
+    }
+
     /**
      * @param morph Whether the state changed while the bar was up, which is the only time
      *              animating the icon makes sense.
@@ -1791,17 +1833,23 @@ public final class MinimalMiniplayerPatch {
     private static void updatePlayPauseIcon(boolean morph) {
         ImageView playPause = playPauseRef.get();
         if (playPause == null) return;
+        PlayerType type = PlayerType.getCurrent();
+        boolean forcePlay = PlaybackSessionPatch.showRestoredMiniplayer(type)
+                && PlaybackSessionPatch.restoredWatchAwaitingPlayback();
+        boolean showPause = playing && !forcePlay;
+        if (PlaybackSessionPatch.showMiniplayerPlaybackControls(type)) playPause.setVisibility(View.VISIBLE);
+        playPause.setContentDescription(StringRef.str(showPause ? "accessibility_pause" : "accessibility_play"));
 
-        if (morph) {
+        if (morph && !forcePlay) {
             // The app ships the drawable its own player uses to morph between the two icons.
-            final String name = playing
+            final String name = showPause
                     ? "player_play_pause_vector_transition"
                     : "player_pause_play_vector_transition";
 
             Drawable drawable = getDrawable(playPause, name + "_delhi", name);
             if (drawable instanceof AnimatedVectorDrawable iconMorph) {
                 // A player icon style swaps its own icons instead, and starts that on its first draw.
-                if (playing) {
+                if (showPause) {
                     PlayPauseIcons.setPlayToPause(playPause, iconMorph);
                 } else {
                     PlayPauseIcons.setPauseToPlay(playPause, iconMorph);
@@ -1814,7 +1862,7 @@ public final class MinimalMiniplayerPatch {
             }
         }
 
-        if (playing) {
+        if (showPause) {
             setIcon(playPause, PlayPauseIcons.PAUSE,
                     "yt_fill_experimental_pause_vd_theme_24", "yt_fill_pause_vd_theme_24");
         } else {

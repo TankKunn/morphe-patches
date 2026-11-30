@@ -24,6 +24,7 @@ import androidx.annotation.Nullable;
 import java.lang.ref.WeakReference;
 import java.text.Normalizer;
 
+import app.morphe.extension.music.patches.lyrics.LyricsButtonPatch;
 import app.morphe.extension.music.patches.lyrics.LyricsManager;
 import app.morphe.extension.music.patches.lyrics.model.LyricsFilterDefaults;
 import app.morphe.extension.music.patches.lyrics.session.LockScreenLyrics;
@@ -66,8 +67,8 @@ public final class LyricsPanelInstaller {
 
     /** How long the panel is waited for before the attempt is given up. */
     private static final long INSTALL_TIMEOUT_MILLISECONDS = 2000;
-    private static final long[] ENABLE_BUTTON_DELAYS_MS = {0, 150, 500, 1000, 2000};
-    private static final long ENABLE_BUTTON_MIN_INTERVAL_MS = 2000;
+    private static final long[] ENABLE_TAB_DELAYS_MS = {0, 150, 500, 1000, 2000};
+    private static final long ENABLE_TAB_MIN_INTERVAL_MS = 2000;
     /** Collapses the many component callbacks of one panel opening into one attempt. */
     private static boolean installPending;
     private static WeakReference<LyricsPanelView> panelReference = new WeakReference<>(null);
@@ -90,8 +91,8 @@ public final class LyricsPanelInstaller {
                 Utils.runOnMainThread(() -> onLyricsSettingChanged(key));
             };
     private static boolean settingsListenerRegistered;
-    private static long lastEnableButtonWalkUptimeMs;
-    private static boolean enableButtonWalkPending;
+    private static long lastEnableTabUptimeMs;
+    private static boolean enableTabPending;
 
     private LyricsPanelInstaller() {
     }
@@ -102,6 +103,7 @@ public final class LyricsPanelInstaller {
         if (panelView != null) {
             panelView.applyCustomFont();
         }
+        PlayerLiveLyricsView.onSettingsChanged();
     }
 
     public static void registerSettingsListener() {
@@ -126,6 +128,22 @@ public final class LyricsPanelInstaller {
                     DeviceLyricsTab.removeTabs();
                 }
                 MiniplayerLyrics.onSettingsChanged();
+                PlayerLiveLyricsView.onSettingsChanged(false);
+                return;
+            }
+            if (affectsPlayerLiveLyricsDerived(key)) {
+                PlayerLiveLyricsView.onSettingsChanged(true);
+            } else if (affectsPlayerLiveLyricsDisplay(key)) {
+                PlayerLiveLyricsView.onSettingsChanged(false);
+            }
+            if (Settings.LYRICS_CUSTOM_FONT.key.equals(key)) {
+                Context appContext = Utils.getContext();
+                if (appContext != null) {
+                    Utils.runOnBackgroundThread(() -> {
+                        LyricsFontManager.reload(appContext);
+                        Utils.runOnMainThread(LyricsPanelInstaller::onCustomFontLoaded);
+                    });
+                }
                 return;
             }
             if (Settings.LYRICS_SOURCE.key.equals(key)
@@ -147,6 +165,7 @@ public final class LyricsPanelInstaller {
                 // Also shown in the miniplayer and the media session.
                 MiniplayerLyrics.onSettingsChanged();
                 LockScreenLyrics.onSettingsChanged();
+                PlayerLiveLyricsView.onSettingsChanged(Settings.LYRICS_HAN_FORM.key.equals(key));
             } else if (Settings.LYRICS_MINIPLAYER.key.equals(key)
                     || Settings.LYRICS_MEDIASESSION.key.equals(key)
                     || Settings.LYRICS_MINI_TRACK_FORMAT.key.equals(key)
@@ -163,9 +182,6 @@ public final class LyricsPanelInstaller {
                 return;
             }
             final LyricsPanelView panelView = panelReference.get();
-            if (panelView == null) {
-                return;
-            }
             final boolean translateButtonOff =
                     Settings.LYRICS_SHOW_TRANSLATE_BUTTON.key.equals(key)
                             && !Settings.LYRICS_SHOW_TRANSLATE_BUTTON.get();
@@ -173,28 +189,25 @@ public final class LyricsPanelInstaller {
                     Settings.LYRICS_SHOW_ROMANIZE_BUTTON.key.equals(key)
                             && !Settings.LYRICS_SHOW_ROMANIZE_BUTTON.get();
             if (translateButtonOff || romanizeButtonOff) {
-                panelView.releaseOnlyModesForHiddenButtons(translateButtonOff, romanizeButtonOff);
+                releaseOnlyModesForHiddenButtons(panelView, translateButtonOff, romanizeButtonOff);
+            }
+            if (panelView == null) {
+                return;
             }
             if (Settings.LYRICS_SHOW_COPY_BUTTON.key.equals(key)
-                    || Settings.LYRICS_COPY_BUTTON_MODE.key.equals(key)
                     || Settings.LYRICS_SHOW_TRANSLATE_BUTTON.key.equals(key)
                     || Settings.LYRICS_SHOW_ROMANIZE_BUTTON.key.equals(key)
                     || Settings.LYRICS_SHOW_REFRESH_BUTTON.key.equals(key)) {
                 panelView.applyToolbarButtonSettings();
-            } else if (Settings.LYRICS_CUSTOM_FONT.key.equals(key)) {
-                Context appContext = panelView.getContext().getApplicationContext();
-                Utils.runOnBackgroundThread(() -> {
-                    LyricsFontManager.reload(appContext);
-                    Utils.runOnMainThread(LyricsPanelInstaller::onCustomFontLoaded);
-                });
             } else if (Settings.LYRICS_SHOW_CURRENT_BUTTON.key.equals(key)) {
                 panelView.applyCurrentButtonSetting();
+            } else if (Settings.LYRICS_SHOW_FULLSCREEN_BUTTON.key.equals(key)) {
+                panelView.applyFullscreenButtonSetting();
             } else if (Settings.LYRICS_TEXT_SIZE.key.equals(key)
                     || Settings.LYRICS_LINE_SCALE.key.equals(key)) {
                 panelView.applyTextSize();
                 panelView.applyLineScale();
-            } else if (formatting || Settings.LYRICS_FORCE_CENTER.key.equals(key)
-                    || Settings.LYRICS_DUET_OPPOSITE_SIDE.key.equals(key)
+            } else if (formatting || Settings.LYRICS_ALIGNMENT_MODE.key.equals(key)
                     || Settings.LYRICS_SWAP_TRANS_ROMA.key.equals(key)
                     || Settings.LYRICS_TAP_TO_SEEK.key.equals(key)) {
                 // These are read while the line is laid out, so the lines need rebuilding.
@@ -224,6 +237,53 @@ public final class LyricsPanelInstaller {
             }
         } catch (Throwable ex) {
             Logger.printException(() -> "Could not apply lyrics setting change", ex);
+        }
+    }
+
+    private static boolean affectsPlayerLiveLyricsDisplay(String key) {
+        return Settings.LYRICS_PLAYER_LIVE.key.equals(key)
+                || Settings.LYRICS_WORD_SYNC.key.equals(key)
+                || Settings.LYRICS_WORD_SMOOTH_SWEEP.key.equals(key)
+                || Settings.LYRICS_GAP_DOTS.key.equals(key)
+                || Settings.LYRICS_OFFSET_MS.key.equals(key)
+                || Settings.LYRICS_SB_MATCHING.key.equals(key)
+                || Settings.LYRICS_TRANSLATE_ONLY.key.equals(key)
+                || Settings.LYRICS_ROMANIZE_ONLY.key.equals(key)
+                || Settings.LYRICS_SWAP_TRANS_ROMA.key.equals(key);
+    }
+
+    private static boolean affectsPlayerLiveLyricsDerived(String key) {
+        return Settings.LYRICS_TRANSLATION_PROVIDERS.key.equals(key)
+                || Settings.LYRICS_TRANSLATION_LANGUAGE.key.equals(key)
+                || Settings.LYRICS_ROMANIZATION_PROVIDERS.key.equals(key)
+                || Settings.LYRICS_ROMANIZE_LANGUAGE.key.equals(key)
+                || Settings.LYRICS_ALLOW_TRANSLITERATION.key.equals(key)
+                || Settings.LYRICS_LOCAL_DICTIONARIES.key.equals(key)
+                || Settings.LYRICS_JAPANESE_DICT_ENGINE.key.equals(key)
+                || Settings.LYRICS_RIME_CUSTOM_DICTS.key.equals(key)
+                || Settings.LYRICS_RIME_BUILTIN_SELECTED.key.equals(key)
+                || Settings.LYRICS_DEEPL_API_KEY.key.equals(key)
+                || Settings.LYRICS_AI_BASE_URL.key.equals(key)
+                || Settings.LYRICS_AI_API_TOKEN.key.equals(key)
+                || Settings.LYRICS_AI_MODEL.key.equals(key)
+                || Settings.LYRICS_AI_TRANSLATION_PROMPT.key.equals(key)
+                || Settings.LYRICS_AI_ROMANIZATION_PROMPT.key.equals(key)
+                || Settings.LYRICS_AI_EXTRA_BODY.key.equals(key)
+                || Settings.LYRICS_AI_EXTRA_HEADERS.key.equals(key);
+    }
+
+    private static void releaseOnlyModesForHiddenButtons(@Nullable LyricsPanelView panelView,
+                                                         boolean translateOff,
+                                                         boolean romanizeOff) {
+        if (panelView != null) {
+            panelView.releaseOnlyModesForHiddenButtons(translateOff, romanizeOff);
+            return;
+        }
+        if (translateOff && Settings.LYRICS_TRANSLATE_ONLY.get()) {
+            Settings.LYRICS_TRANSLATE_ONLY.save(false);
+        }
+        if (romanizeOff && Settings.LYRICS_ROMANIZE_ONLY.get()) {
+            Settings.LYRICS_ROMANIZE_ONLY.save(false);
         }
     }
 
@@ -463,6 +523,9 @@ public final class LyricsPanelInstaller {
         }
 
         LyricsPanelView existing = panelReference.get();
+        if (existing != null && existing.isFullscreen()) {
+            return true;
+        }
 
         if (existing != null && existing.getParent() instanceof ViewGroup previousParent
                 && previousParent != panel) {
@@ -634,7 +697,8 @@ public final class LyricsPanelInstaller {
      * @return Whether the lyrics panel or the lyrics tab is the one on screen.
      */
     public static boolean isLyricsPanelOpen() {
-        return isInTab(panelReference.get()) || isCurrentPanelLyrics();
+        LyricsPanelView panel = panelReference.get();
+        return (panel != null && panel.isFullscreen()) || isInTab(panel) || isCurrentPanelLyrics();
     }
 
     /**
@@ -643,7 +707,9 @@ public final class LyricsPanelInstaller {
      * @return Whether another engagement panel, such as the comments, holds the container.
      */
     public static boolean isOtherPanelForeground() {
-        return !isInTab(panelReference.get())
+        LyricsPanelView panel = panelReference.get();
+        return !(panel != null && panel.isFullscreen())
+                && !isInTab(panel)
                 && currentPanelReference.get() != null
                 && !isCurrentPanelLyrics();
     }
@@ -793,88 +859,249 @@ public final class LyricsPanelInstaller {
         }
     }
 
-    public static void enableLyricsButton() {
+    /**
+     * The server disables the Lyrics tab of the player when it has no lyrics for the track, and the
+     * app then disables and dims the tab. The tab is enabled again so it can show third-party lyrics.
+     * The tabs can be updated after the lyrics are loaded, so it is tried more than once.
+     */
+    public static void enableLyricsTab() {
         try {
-            walkForLyricsButton();
+            if (enableTabPending) {
+                return;
+            }
+            final long now = SystemClock.uptimeMillis();
+            if (now - lastEnableTabUptimeMs < ENABLE_TAB_MIN_INTERVAL_MS) {
+                return;
+            }
+            enableTabPending = true;
+            lastEnableTabUptimeMs = now;
+            scheduleEnableLyricsTab(0);
         } catch (Exception ex) {
-            Logger.printException(() -> "enableLyricsButton failure", ex);
-            enableButtonWalkPending = false;
+            Logger.printException(() -> "enableLyricsTab failure", ex);
+            enableTabPending = false;
         }
     }
 
-    private static void walkForLyricsButton() {
-        if (enableButtonWalkPending) {
-            return;
-        }
-        final long now = SystemClock.uptimeMillis();
-        if (now - lastEnableButtonWalkUptimeMs < ENABLE_BUTTON_MIN_INTERVAL_MS) {
-            return;
-        }
-        Activity activity = Utils.getActivity();
-        if (activity == null) {
-            return;
-        }
-        String title = lyricsTitle(activity);
-        if (title == null) {
-            return;
-        }
-        final View root = activity.getWindow().getDecorView();
-        enableButtonWalkPending = true;
-        lastEnableButtonWalkUptimeMs = now;
-        scheduleEnableButtonPass(root, title, 0);
-    }
-
-    private static void scheduleEnableButtonPass(final View root, final String title, final int step) {
+    private static void scheduleEnableLyricsTab(final int step) {
         final long delay = step == 0
-                ? ENABLE_BUTTON_DELAYS_MS[0]
-                : ENABLE_BUTTON_DELAYS_MS[step] - ENABLE_BUTTON_DELAYS_MS[step - 1];
+                ? ENABLE_TAB_DELAYS_MS[0]
+                : ENABLE_TAB_DELAYS_MS[step] - ENABLE_TAB_DELAYS_MS[step - 1];
         Utils.runOnMainThreadDelayed(() -> {
             boolean scheduledNext = false;
             try {
-                final String normTitle = normalizeTitle(title);
-                boolean matched = enableLyricsButtonPass(root, title, normTitle);
-                if (!matched && step + 1 < ENABLE_BUTTON_DELAYS_MS.length) {
-                    scheduleEnableButtonPass(root, title, step + 1);
+                final boolean found = findAndEnableLyricsTab();
+                if (found) {
+                    PlayerLiveLyricsView.refreshLaunchAvailability();
+                } else if (step + 1 < ENABLE_TAB_DELAYS_MS.length) {
+                    scheduleEnableLyricsTab(step + 1);
                     scheduledNext = true;
+                } else {
+                    PlayerLiveLyricsView.refreshLaunchAvailability();
                 }
             } catch (Exception ex) {
-                Logger.printException(() -> "enableLyricsButton pass failure", ex);
+                Logger.printException(() -> "enableLyricsTab pass failure", ex);
             } finally {
                 if (!scheduledNext) {
-                    enableButtonWalkPending = false;
+                    enableTabPending = false;
                 }
             }
         }, delay);
     }
 
-    private static boolean enableLyricsButtonPass(View view, String title, String normTitle) {
-        if (view.getVisibility() != View.VISIBLE) {
+    /**
+     * Returns whether tapping the player live lyrics strip currently has an actionable target
+     * (either a player Lyrics tab or a visible action-bar Lyrics button).
+     */
+    public static boolean canOpenLyricsTab() {
+        try {
+            Activity activity = Utils.getActivity();
+            if (activity == null) {
+                return false;
+            }
+            if (findAndEnableLyricsTabView(activity) != null
+                    || findActionBarLyricsButton(activity) != null) {
+                return true;
+            }
+            if (!Settings.HIDE_ACTION_BAR.get() && !Settings.HIDE_LYRICS_BUTTON.get()) {
+                return !isActionBarPopulated(activity);
+            }
+            return false;
+        } catch (Exception ex) {
+            Logger.printException(() -> "canOpenLyricsTab failure", ex);
             return false;
         }
-        boolean matched = false;
-        CharSequence description = view.getContentDescription();
-        if (description != null) {
-            String desc = description.toString();
-            String normDesc = normalizeTitle(desc);
-            final boolean matches = isSameTitle(title, desc)
-                    || (!normTitle.isEmpty() && (normDesc.contains(normTitle) || normTitle.contains(normDesc)))
-                    || normDesc.contains("lyric");
-            if (matches) {
-                view.setEnabled(true);
-                view.setClickable(true);
-                view.setAlpha(1.0f);
-                Logger.printDebug(() -> "Enabling lyrics button: " + view.getClass().getSimpleName()
-                        + " content description: '" + desc + "'");
-                matched = true;
+    }
+
+    @Nullable
+    private static ViewGroup findActionBar(Activity activity) {
+        final int actionBarId = ResourceUtils.getIdentifier(ResourceType.ID, "video_action_bar");
+        return actionBarId != 0 && activity.findViewById(actionBarId) instanceof ViewGroup actionBar
+                ? actionBar
+                : null;
+    }
+
+    private static boolean isActionBarPopulated(Activity activity) {
+        ViewGroup actionBar = findActionBar(activity);
+        if (actionBar == null) {
+            return false;
+        }
+        ViewGroup itemsHost = findActionBarItemsHost(actionBar);
+        return itemsHost != null && itemsHost.getChildCount() > 0;
+    }
+
+    /**
+     * Opens the lyrics view by selecting the player Lyrics tab when present, or clicking the
+     * Lyrics button in {@code @id/video_action_bar} on the engagement-panel layout.
+     */
+    public static boolean openLyricsTab() {
+        try {
+            Activity activity = Utils.getActivity();
+            if (activity == null) {
+                return false;
+            }
+            View tabView = findAndEnableLyricsTabView(activity);
+            if (tabView != null) {
+                tabView.performClick();
+                return true;
+            }
+            View actionBarButton = findActionBarLyricsButton(activity);
+            if (actionBarButton != null) {
+                actionBarButton.performClick();
+                return true;
+            }
+            return false;
+        } catch (Exception ex) {
+            Logger.printException(() -> "openLyricsTab failure", ex);
+            return false;
+        }
+    }
+
+    @Nullable
+    private static View findActionBarLyricsButton(Activity activity) {
+        ViewGroup actionBar = findActionBar(activity);
+        if (actionBar == null) {
+            return null;
+        }
+        String title = LyricsButtonPatch.getLyricsButtonTitle();
+        if (title == null || title.isEmpty()) {
+            title = lyricsTitle(activity);
+        }
+        if (title != null && !title.isEmpty()) {
+            View byTitle = findClickableWithTitle(actionBar, title);
+            if (byTitle != null) {
+                return byTitle;
+            }
+        }
+        final int index = LyricsButtonPatch.getLyricsActionBarIndex();
+        if (index < 0) {
+            return null;
+        }
+        ViewGroup itemsHost = findActionBarItemsHost(actionBar);
+        if (itemsHost == null || index >= itemsHost.getChildCount()) {
+            return null;
+        }
+        return findFirstClickable(itemsHost.getChildAt(index));
+    }
+
+    @Nullable
+    private static View findClickableWithTitle(View view, String title) {
+        if (view.isClickable() && view.getVisibility() == View.VISIBLE) {
+            if (isSameTitle(title, view.getContentDescription())) {
+                return view;
+            }
+            if (view instanceof TextView textView && isSameTitle(title, textView.getText())) {
+                return view;
+            }
+            var nodeInfo = view.createAccessibilityNodeInfo();
+            if (nodeInfo != null && (isSameTitle(title, nodeInfo.getContentDescription())
+                    || isSameTitle(title, nodeInfo.getText()))) {
+                return view;
             }
         }
         if (view instanceof ViewGroup group) {
             for (int i = 0, count = group.getChildCount(); i < count; i++) {
-                if (enableLyricsButtonPass(group.getChildAt(i), title, normTitle)) {
-                    matched = true;
+                View match = findClickableWithTitle(group.getChildAt(i), title);
+                if (match != null) {
+                    return match;
                 }
             }
         }
-        return matched;
+        return null;
+    }
+
+    @Nullable
+    private static ViewGroup findActionBarItemsHost(View view) {
+        if (view instanceof ViewGroup group) {
+            // Skip container wrappers until reaching the RecyclerView-like host holding the cells.
+            if (group.getChildCount() >= 2 && findFirstClickable(group.getChildAt(0)) != null
+                    && findFirstClickable(group.getChildAt(1)) != null) {
+                return group;
+            }
+            for (int i = 0, count = group.getChildCount(); i < count; i++) {
+                ViewGroup found = findActionBarItemsHost(group.getChildAt(i));
+                if (found != null) {
+                    return found;
+                }
+            }
+        }
+        return null;
+    }
+
+    @Nullable
+    private static View findFirstClickable(View view) {
+        if (view.isClickable() && view.getVisibility() == View.VISIBLE) {
+            return view;
+        }
+        if (view instanceof ViewGroup group) {
+            for (int i = 0, count = group.getChildCount(); i < count; i++) {
+                View found = findFirstClickable(group.getChildAt(i));
+                if (found != null) {
+                    return found;
+                }
+            }
+        }
+        return null;
+    }
+
+    /**
+     * @return Whether the Lyrics tab was found.
+     */
+    private static boolean findAndEnableLyricsTab() {
+        return findAndEnableLyricsTabView(Utils.getActivity()) != null;
+    }
+
+    @Nullable
+    private static View findAndEnableLyricsTabView(@Nullable Activity activity) {
+        if (activity == null) {
+            return null;
+        }
+        if (!(activity.findViewById(ResourceUtils.getIdentifier(ResourceType.ID, TABBED_VIEW_ID))
+                instanceof ViewGroup tabbedView) || tabbedView.getChildCount() == 0) {
+            return null;
+        }
+        String title = lyricsTitle(activity);
+        return title != null ? enableTabWithTitle(tabbedView.getChildAt(0), title) : null;
+    }
+
+    @Nullable
+    private static View enableTabWithTitle(View view, String title) {
+        if (isSameTitle(title, view.getContentDescription())) {
+            if (!view.isEnabled()) {
+                Logger.printDebug(() -> "Enabling Lyrics tab");
+                view.setEnabled(true);
+                view.setClickable(true);
+                view.setAlpha(1.0f);
+            }
+            return view;
+        }
+        if (view instanceof ViewGroup group) {
+            for (int i = 0, count = group.getChildCount(); i < count; i++) {
+                View match = enableTabWithTitle(group.getChildAt(i), title);
+                if (match != null) {
+                    return match;
+                }
+            }
+        }
+        return null;
     }
 }

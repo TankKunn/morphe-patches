@@ -10,22 +10,23 @@
 
 package app.morphe.patches.youtube.layout.hide.shorts
 
-import app.morphe.patcher.Fingerprint
-import app.morphe.patcher.InstructionLocation.MatchAfterImmediately
 import app.morphe.patcher.extensions.InstructionExtensions.addInstruction
 import app.morphe.patcher.extensions.InstructionExtensions.addInstructions
 import app.morphe.patcher.extensions.InstructionExtensions.addInstructionsWithLabels
 import app.morphe.patcher.extensions.InstructionExtensions.getInstruction
-import app.morphe.patcher.fieldAccess
 import app.morphe.patcher.methodCall
-import app.morphe.patcher.opcode
 import app.morphe.patcher.patch.booleanOption
 import app.morphe.patcher.patch.resourceXml
 import app.morphe.patcher.patch.patch
 import app.morphe.patcher.resource.ResourceType
 import app.morphe.patcher.resourceLiteral
+import app.morphe.patcher.util.addMethod
 import app.morphe.patcher.util.matchAllMethodIndicesForEach
 import app.morphe.patcher.util.returnLate
+import app.morphe.patches.shared.misc.fix.proto.GET_GENERATED_REGISTRY
+import app.morphe.patches.shared.misc.fix.proto.fixProtoLibraryPatch
+import app.morphe.patches.shared.misc.fix.proto.parseByteArrayWithRegistryMethodRef
+import app.morphe.patches.shared.misc.fix.proto.protoDefaultInstance
 import app.morphe.patches.shared.misc.litho.filter.addLithoFilter
 import app.morphe.patches.shared.misc.settings.preference.PreferenceCategory
 import app.morphe.patches.shared.misc.settings.preference.SwitchPreference
@@ -39,6 +40,7 @@ import app.morphe.patches.youtube.misc.playservice.is_20_51_or_greater
 import app.morphe.patches.youtube.misc.playservice.is_21_02_or_greater
 import app.morphe.patches.youtube.misc.playservice.is_21_05_or_greater
 import app.morphe.patches.youtube.misc.playservice.is_21_17_or_greater
+import app.morphe.patches.youtube.misc.playservice.is_21_23_or_greater
 import app.morphe.patches.youtube.misc.playservice.versionCheckPatch
 import app.morphe.patches.youtube.misc.settings.PreferenceScreen
 import app.morphe.patches.youtube.misc.settings.settingsPatch
@@ -47,6 +49,7 @@ import app.morphe.patches.youtube.shared.PushNotificationReceivedFingerprint
 import app.morphe.util.addInstructionsAtControlFlowLabel
 import app.morphe.util.indexOfFirstInstruction
 import app.morphe.util.indexOfFirstInstructionOrThrow
+import com.android.tools.smali.dexlib2.AccessFlags
 import com.android.tools.smali.dexlib2.Opcode
 import com.android.tools.smali.dexlib2.iface.instruction.FiveRegisterInstruction
 import com.android.tools.smali.dexlib2.iface.instruction.OneRegisterInstruction
@@ -76,6 +79,13 @@ private val hideShortsComponentsResourcePatch = patch {
         val hideShortsAppShortcut by hideShortsAppShortcutOption
         val hideShortsWidget by hideShortsWidgetOption
 
+        // 20.26 has no horizontal carousels of Shorts.
+        if (is_20_51_or_greater) {
+            PreferenceScreen.addShortsPlayerPreferences(
+                SwitchPreference("morphe_disable_shorts_horizontal_swiping")
+            )
+        }
+
         PreferenceScreen.addShortsPlayerPreferences(
 
                 // Shorts player components.
@@ -85,7 +95,7 @@ private val hideShortsComponentsResourcePatch = patch {
                 // Like fountain may no longer be used by YT anymore.
                 //SwitchPreference("morphe_hide_shorts_like_fountain"),
                 SwitchPreference("morphe_disable_shorts_double_tap_to_like"),
-                SwitchPreference("morphe_hide_shorts_like_button"),
+                SwitchPreference("morphe_hide_shorts_like_button", titleKey = "morphe_hide_like_button_title"),
                 SwitchPreference("morphe_hide_shorts_comments_button", titleKey = "morphe_hide_comments_button_title"),
                 SwitchPreference("morphe_hide_shorts_save_button", titleKey = "morphe_hide_save_button_title"),
                 SwitchPreference("morphe_hide_shorts_share_button", titleKey = "morphe_hide_share_button_title"),
@@ -131,13 +141,13 @@ private val hideShortsComponentsResourcePatch = patch {
             PreferenceCategory(
                 titleKey = "morphe_hide_shorts_category_title",
                 preferences = setOf(
-                    SwitchPreference("morphe_hide_shorts_channel"),
+                    SwitchPreference("morphe_hide_shorts_channel", titleKey = "morphe_hide_in_channel_page_title"),
                     SwitchPreference("morphe_hide_shorts_home"),
                     SwitchPreference("morphe_hide_shorts_notifications"),
-                    SwitchPreference("morphe_hide_shorts_search"),
+                    SwitchPreference("morphe_hide_shorts_search", titleKey = "morphe_hide_in_search_results_title"),
                     SwitchPreference("morphe_hide_shorts_subscriptions"),
                     SwitchPreference("morphe_hide_shorts_video_description"),
-                    SwitchPreference("morphe_hide_shorts_history")
+                    SwitchPreference("morphe_hide_shorts_history", titleKey = "morphe_hide_in_watch_history_title")
                 )
             ),
 
@@ -170,6 +180,7 @@ val hideShortsComponentsPatch = patch(
 ) {
     dependsOn(
         engagementPanelHookPatch,
+        fixProtoLibraryPatch,
         hideShortsComponentsResourcePatch,
         layoutReloadObserverPatch,
         lithoFilterPatch,
@@ -218,22 +229,8 @@ val hideShortsComponentsPatch = patch(
         // navigation bar. When "Hide preview comment" hides the comment bar, nothing is shown
         // in place of the navigation bar. The navigation bar is kept for these Shorts.
         ShortsNavigationBarModeFingerprint.let {
-            val navigationBarField = it.instructionMatches.first().fieldReference
-            val navigationBarModeField = it.instructionMatches[3].fieldReference
-
             // Every read of the mode, such as by the Shorts pager and by the page of the Short.
-            Fingerprint(
-                filters = listOf(
-                    fieldAccess(opcode = Opcode.IGET_OBJECT, reference = navigationBarField),
-                    opcode(Opcode.IF_NEZ, location = MatchAfterImmediately()),
-                    opcode(Opcode.SGET_OBJECT, location = MatchAfterImmediately()),
-                    fieldAccess(
-                        opcode = Opcode.IGET,
-                        reference = navigationBarModeField,
-                        location = MatchAfterImmediately()
-                    )
-                )
-            ).matchAll().forEach { match ->
+            ShortsNavigationBarModeReadFingerprint.matchAll().forEach { match ->
                 match.method.apply {
                     val modeIndex = match.instructionMatches.last().index
                     val modeRegister = getInstruction<TwoRegisterInstruction>(modeIndex).registerA
@@ -369,6 +366,53 @@ val hideShortsComponentsPatch = patch(
                     """
                         invoke-static { v$register }, $EXTENSION_FILTER->allowDoubleTapToLike(Z)Z
                         move-result v$register
+                    """
+                )
+            }
+        }
+
+        // endregion
+
+        // region Disable horizontal swiping.
+
+        // Some Shorts of the Shorts sequence are the first page of a carousel of Shorts
+        // that are swiped horizontally. The params of the carousel are removed from
+        // the sequence responses, so these Shorts are regular Shorts.
+        // 20.26 handles the sequence responses differently.
+        if (is_20_51_or_greater) {
+            val reelSequenceResponseFingerprint = if (is_21_23_or_greater) ReelSequenceResponseFingerprint
+                else ReelSequenceResponseLegacyFingerprint
+
+            reelSequenceResponseFingerprint.method.apply {
+                val responseType = parameterTypes.first().toString()
+
+                // The registry is needed to parse the endpoint extensions of the commands.
+                val disableHorizontalSwipingMethod = reelSequenceResponseFingerprint.classDef.addMethod(
+                    name = "patch_disableHorizontalSwiping",
+                    accessFlags = listOf(AccessFlags.PRIVATE, AccessFlags.STATIC),
+                    parameters = listOf(responseType),
+                    returnType = responseType,
+                    smali = """
+                        invoke-static { p0 }, $EXTENSION_FILTER->disableHorizontalSwiping(Lcom/google/protobuf/MessageLite;)[B
+                        move-result-object v0
+                        if-eqz v0, :keep_response
+                        sget-object v1, ${protoDefaultInstance(responseType)}
+                        invoke-static { }, $GET_GENERATED_REGISTRY
+                        move-result-object v2
+                        invoke-static { v1, v0, v2 }, ${parseByteArrayWithRegistryMethodRef.get()!!}
+                        move-result-object v0
+                        check-cast v0, $responseType
+                        return-object v0
+                        :keep_response
+                        return-object p0
+                    """
+                )
+
+                addInstructions(
+                    0,
+                    """
+                        invoke-static/range { p1 .. p1 }, $disableHorizontalSwipingMethod
+                        move-result-object p1
                     """
                 )
             }

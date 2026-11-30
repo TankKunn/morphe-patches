@@ -20,7 +20,6 @@ import java.util.Collections;
 import java.util.Comparator;
 import java.util.HashMap;
 import java.util.HashSet;
-import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -74,12 +73,7 @@ public final class LyricsCache {
     private static final String NOT_FOUND_MARKER = "#notfound";
     private static final String RAW_SUFFIX = ".raw";
     private static final Map<String, Lyrics> memoryCache = Collections.synchronizedMap(
-            new LinkedHashMap<>(MEMORY_INITIAL_CAPACITY, 0.75f, true) {
-                @Override
-                protected boolean removeEldestEntry(Map.Entry<String, Lyrics> eldest) {
-                    return size() > MEMORY_MAX_ENTRIES;
-                }
-            });
+            Utils.createSizeRestrictedMap(MEMORY_MAX_ENTRIES, true));
     /**
      * The video each entry was stored for, per cache key, mirroring {@link #memoryCache}. Null
      * means the entry was written without one and stays valid for whatever plays next.
@@ -1252,6 +1246,8 @@ public final class LyricsCache {
         LYRICS,
         TRANSLATION,
         TRANSLITERATION,
+        AI_SECTION,
+        OFFSET,
         ALL
     }
 
@@ -1259,11 +1255,14 @@ public final class LyricsCache {
     }
 
     public record CacheStats(BucketStats lyrics, BucketStats translation,
-                             BucketStats transliteration) {
+                             BucketStats transliteration, BucketStats aiSection,
+                             BucketStats offset) {
         public BucketStats total() {
             return new BucketStats(
-                    lyrics.bytes() + translation.bytes() + transliteration.bytes(),
-                    lyrics.items() + translation.items() + transliteration.items());
+                    lyrics.bytes() + translation.bytes() + transliteration.bytes()
+                            + aiSection.bytes() + offset.bytes(),
+                    lyrics.items() + translation.items() + transliteration.items()
+                            + aiSection.items() + offset.items());
         }
 
         public BucketStats forBucket(CacheBucket bucket) {
@@ -1271,6 +1270,8 @@ public final class LyricsCache {
                 case LYRICS -> lyrics;
                 case TRANSLATION -> translation;
                 case TRANSLITERATION -> transliteration;
+                case AI_SECTION -> aiSection;
+                case OFFSET -> offset;
                 case ALL -> total();
             };
         }
@@ -1287,6 +1288,12 @@ public final class LyricsCache {
 
     /** Empties one cache bucket (or {@link CacheBucket#ALL}) and returns how many bytes were freed. */
     public static long clear(CacheBucket bucket) {
+        if (bucket == CacheBucket.OFFSET || bucket == CacheBucket.ALL) {
+            TrackOffsetStore.clear();
+        }
+        if (bucket == CacheBucket.OFFSET) {
+            return 0;
+        }
         long freed = 0;
         final File directory = offlineDirectory();
         final File[] files = directory == null ? null : directory.listFiles();
@@ -1369,6 +1376,8 @@ public final class LyricsCache {
         int translationItems = 0;
         long transliterationBytes = 0;
         int transliterationItems = 0;
+        long aiSectionBytes = 0;
+        int aiSectionItems = 0;
         final Set<String> seenPrefKeys = new HashSet<>();
 
         final File directory = offlineDirectory();
@@ -1403,6 +1412,10 @@ public final class LyricsCache {
                         transliterationBytes += len;
                         transliterationItems++;
                     }
+                    case AI_SECTION -> {
+                        aiSectionBytes += len;
+                        aiSectionItems++;
+                    }
                     default -> {
                     }
                 }
@@ -1411,7 +1424,10 @@ public final class LyricsCache {
         return new CacheStats(
                 new BucketStats(lyricsBytes, lyricsItems),
                 new BucketStats(translationBytes, translationItems),
-                new BucketStats(transliterationBytes, transliterationItems));
+                new BucketStats(transliterationBytes, transliterationItems),
+                new BucketStats(aiSectionBytes, aiSectionItems),
+                // Offsets live in preferences, so they take no space of their own here.
+                new BucketStats(0, TrackOffsetStore.count()));
     }
 
     private static boolean isNotFoundFile(File file) {
@@ -1468,7 +1484,7 @@ public final class LyricsCache {
             return CacheBucket.TRANSLITERATION;
         }
         if (name.endsWith(".sec.txt")) {
-            return CacheBucket.LYRICS;
+            return CacheBucket.AI_SECTION;
         }
         if (name.contains(".trans.") || name.endsWith(".txt")) {
             return CacheBucket.TRANSLATION;

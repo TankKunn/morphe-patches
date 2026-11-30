@@ -35,6 +35,7 @@ import androidx.annotation.Nullable;
 
 import java.io.ByteArrayInputStream;
 import java.io.IOException;
+import java.lang.ref.WeakReference;
 import java.nio.ByteBuffer;
 import java.util.ArrayDeque;
 import java.util.Collections;
@@ -126,6 +127,13 @@ public final class WebsiteSession {
             + "var m=u.pathname.match(/^\\/shorts\\/([\\w-]{11})/);return m?m[1]:'';}catch(e){return '';}}";
 
     /**
+     * Sets the page address to a video, and keeps {@link #DESKTOP_THEME_REFRESH_PARAMETER} in a page
+     * of the desktop website. The video id is added with String.format.
+     */
+    private static final String SET_PAGE_ADDRESS_SCRIPT = "try{history.replaceState(history.state,'','/watch?v=%s'"
+            + "+(window.__morpheDesktop?'" + DESKTOP_THEME_REFRESH_PARAMETER + "':''));}catch(e){}";
+
+    /**
      * Loads a video in the player of a page that has already made a session. The player makes the PoToken
      * of the new video at once, while a new page makes it in several seconds, since BotGuard starts again.
      * The held media requests are given up first, so the player does not wait for them.
@@ -136,8 +144,7 @@ public final class WebsiteSession {
     private static final String LOAD_IN_PAGE_SCRIPT = "(function(){" + PLAYER_FUNCTIONS + "var p=player();"
             + "if(!window.__morpheRelease||!p||!p.loadVideoById)return 'no player';"
             + "window.__morphePruneAds=%s;window.__morphePlay=false;window.__morpheRelease();"
-            + "try{history.replaceState(history.state,'','/watch?v=%s'+(window.__morpheDesktop?'"
-            + DESKTOP_THEME_REFRESH_PARAMETER + "':''));}catch(e){}"
+            + SET_PAGE_ADDRESS_SCRIPT
             + "p.loadVideoById('%s');return 'ok';})();";
 
     /**
@@ -290,7 +297,7 @@ public final class WebsiteSession {
      * in the page, which gives them up.
      * <p>
      * The player requests of the page ask for no ads (playbackContext.adPlaybackContext.pyv, as for the playback
-     * of a video ad). Otherwise the server puts the ads of the video in the streaming session, and as they are
+     * of a video ad). Otherwise, the server puts the ads of the video in the streaming session, and as they are
      * never played, the streams wait for most of their length (4 to 24 seconds) before the server sends any media.
      * The page sends its requests as JSON compressed with gzip, so the request is changed when it is turned
      * into JSON. Premium accounts of the web sign in have no ads, and these requests would not get their Premium
@@ -441,13 +448,19 @@ public final class WebsiteSession {
          */
         @Nullable
         final String visitorData;
+        /**
+         * The page that made the session. A stream is kept for hours, so the page is not kept by the session.
+         */
+        private final WeakReference<Page> page;
 
         /**
+         * @param page        The page that made the session.
          * @param requestUrl  Url of a SABR request of the website.
          * @param requestBody Body of a SABR request of the website.
          * @param visitorData The visitor of the page, or empty.
          */
-        Session(String requestUrl, byte[] requestBody, String visitorData) throws IOException {
+        Session(Page page, String requestUrl, byte[] requestBody, String visitorData) throws IOException {
+            this.page = new WeakReference<>(page);
             this.visitorData = visitorData.isEmpty() ? null : visitorData;
             // The number of the request is added by each player to its own requests.
             Uri uri = Uri.parse(requestUrl);
@@ -519,9 +532,10 @@ public final class WebsiteSession {
 
     /**
      * Page that rotates the cookies of the web sign in, while it rotates them. Main thread only.
+     * Held weakly to prevent leaking the activity context while rotation is in progress.
      */
     @Nullable
-    private static WebView cookieRotationView;
+    private static WeakReference<WebView> cookieRotationViewRef;
 
     /**
      * {@link SystemClock#elapsedRealtime()} when the cookies were last rotated. Main thread only.
@@ -543,6 +557,13 @@ public final class WebsiteSession {
             Page page = warmUpPage.getAndSet(null);
             if (page != null) {
                 page.close();
+            }
+            if (cookieRotationViewRef != null) {
+                WebView v = cookieRotationViewRef.get();
+                if (v != null) {
+                    finishCookieRotation(v, false);
+                }
+                cookieRotationViewRef = null;
             }
         });
     }
@@ -785,7 +806,7 @@ public final class WebsiteSession {
      * Main thread only.
      */
     private static void addToFreePagesOrClose(Page page, boolean keep) {
-        if (keep && page.generation == generation.get() && !page.rendererGone) {
+        if (keep && !page.sessionFailed && page.generation == generation.get() && !page.rendererGone) {
             page.madeSession = true;
             synchronized (freePages) {
                 freePages.add(page);
@@ -795,6 +816,30 @@ public final class WebsiteSession {
         }
         mainHandler.removeCallbacks(closeIdlePages);
         mainHandler.postDelayed(closeIdlePages, IDLE_CLOSE_MILLISECONDS);
+    }
+
+    /**
+     * Called when the stream of a session cannot be played. The page that made the session is not used again,
+     * since its sessions can keep failing, for example after the server stopped attesting its playback.
+     * Then the next session of the web client is made by a new page, as when the app starts again.
+     */
+    static void onSessionFailed(Session session) {
+        Utils.runOnMainThread(() -> {
+            Page page = session.page.get();
+            if (page == null || page.sessionFailed) {
+                return;
+            }
+            Logger.printDebug(() -> "Website session: the page of a failed session is not used again");
+            page.sessionFailed = true;
+            final boolean free;
+            synchronized (freePages) {
+                free = freePages.remove(page);
+            }
+            // A page in use is closed when it's released.
+            if (free) {
+                page.close();
+            }
+        });
     }
 
     /**
@@ -837,14 +882,15 @@ public final class WebsiteSession {
      * and the frame rotates the cookies in the cookie store of the WebView. It does not wait for the rotation,
      * and the next requests use the rotated cookies.
      */
+    @SuppressLint("SetJavaScriptEnabled")
     static void rotateCookiesIfDue() {
         if (!WebsiteSignIn.of(ClientType.WEB).isSignedIn()) {
             return;
         }
         Utils.runOnMainThread(() -> {
             final long start = SystemClock.elapsedRealtime();
-            if (cookieRotationView != null
-                    || start - lastCookieRotationTime < ROTATE_COOKIES_INTERVAL_MILLISECONDS) {
+            final WebView activeView = cookieRotationViewRef != null ? cookieRotationViewRef.get() : null;
+            if (activeView != null || start - lastCookieRotationTime < ROTATE_COOKIES_INTERVAL_MILLISECONDS) {
                 return;
             }
             lastCookieRotationTime = start;
@@ -871,7 +917,7 @@ public final class WebsiteSession {
                     }
                 });
                 attachToCurrentActivity(webView);
-                cookieRotationView = webView;
+                cookieRotationViewRef = new WeakReference<>(webView);
 
                 String cookiesBefore = getRotatedCookies();
                 Logger.printDebug(() -> "Rotating the cookies of the web sign in");
@@ -880,7 +926,7 @@ public final class WebsiteSession {
                 mainHandler.postDelayed(new Runnable() {
                     @Override
                     public void run() {
-                        if (cookieRotationView != webView) {
+                        if (cookieRotationViewRef == null || cookieRotationViewRef.get() != webView) {
                             return;
                         }
                         final boolean rotated = !cookiesBefore.equals(getRotatedCookies());
@@ -914,10 +960,10 @@ public final class WebsiteSession {
      * Main thread only.
      */
     private static void finishCookieRotation(WebView webView, boolean rotated) {
-        if (cookieRotationView != webView) {
+        if (cookieRotationViewRef == null || cookieRotationViewRef.get() != webView) {
             return;
         }
-        cookieRotationView = null;
+        cookieRotationViewRef = null;
         Logger.printDebug(() -> rotated
                 ? "Cookies of the web sign in rotated"
                 : "Cookies of the web sign in were not rotated");
@@ -1012,6 +1058,12 @@ public final class WebsiteSession {
          * If the page has made a session, so its player can load the next video. Main thread only.
          */
         boolean madeSession;
+
+        /**
+         * If the stream of a session of the page could not be played, so the page is not used again.
+         * Main thread only.
+         */
+        boolean sessionFailed;
 
         /**
          * If the pending video is loaded in the player of the page, instead of in a new page.
@@ -1345,7 +1397,18 @@ public final class WebsiteSession {
                         }
                         return;
                     }
-                    if ((!pageVideoId.isEmpty() && !pageVideoId.equals(videoId))
+                    // The page made while the app starts can still be starting when the video is loaded in its player,
+                    // and the website then sets the page address back to the video the page opened.
+                    // The address is set to the video again, as the player is started again with it.
+                    final boolean addressChanged = !pageVideoId.isEmpty() && !pageVideoId.equals(videoId)
+                            && page.loadedInPage && playerVideoId.equals(videoId) && responseVideoId.equals(videoId);
+                    if (addressChanged) {
+                        Logger.printDebug(() -> "Website session: the website changed the page address to: "
+                                + pageVideoId + ", setting it again to: " + videoId);
+                        mainHandler.post(() -> page.webView.evaluateJavascript(
+                                String.format(SET_PAGE_ADDRESS_SCRIPT, videoId), null));
+                    }
+                    if ((!pageVideoId.isEmpty() && !pageVideoId.equals(videoId) && !addressChanged)
                             || (!playerVideoId.isEmpty() && !playerVideoId.equals(videoId))
                             || (!responseVideoId.isEmpty() && !responseVideoId.equals(videoId))) {
                         Logger.printDebug(() -> "Website session: ignoring a request of another video, page: "
@@ -1362,7 +1425,7 @@ public final class WebsiteSession {
                                 + requestStreamId + " response: " + responseStreamId + " video: " + videoId);
                         return;
                     }
-                    Session session = new Session(url, Base64.decode(bodyBase64, Base64.DEFAULT), visitorData);
+                    Session session = new Session(page, url, Base64.decode(bodyBase64, Base64.DEFAULT), visitorData);
                     final int poTokenLength = session.poToken == null ? 0 : session.poToken.length;
                     if (poTokenLength < MIN_PO_TOKEN_LENGTH) {
                         // No PoToken, or the placeholder that a new page sends until BotGuard makes the PoToken.

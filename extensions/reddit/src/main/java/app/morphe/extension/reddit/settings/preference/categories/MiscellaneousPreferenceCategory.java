@@ -29,10 +29,13 @@ import app.morphe.extension.reddit.settings.Settings;
 import app.morphe.extension.reddit.settings.preference.BooleanSettingPreference;
 import app.morphe.extension.reddit.settings.preference.DownloadLocationPreference;
 import app.morphe.extension.reddit.settings.preference.FeatureFlagsManagerPreference;
+import app.morphe.extension.reddit.settings.preference.SeekBarSettingPreference;
+import app.morphe.extension.reddit.settings.preference.StringSettingPreference;
 import app.morphe.extension.shared.ResourceUtils;
 import app.morphe.extension.shared.Utils;
 import app.morphe.extension.shared.settings.BaseSettings;
 import app.morphe.extension.shared.settings.SharedSettings;
+import app.morphe.extension.shared.settings.preference.ClearNewSettingsIndicatorPreference;
 import app.morphe.extension.shared.settings.preference.CustomDialogListPreference;
 import app.morphe.extension.shared.settings.preference.ExportLogToClipboardPreference;
 import app.morphe.extension.shared.settings.preference.ImportExportPreference;
@@ -43,8 +46,8 @@ import app.morphe.extension.shared.settings.preference.about.MorpheAboutPreferen
 @SuppressWarnings("deprecation")
 public class MiscellaneousPreferenceCategory extends ConditionalPreferenceCategory {
     public MiscellaneousPreferenceCategory(Context context, PreferenceScreen screen) {
-        super(context, screen);
-        setTitle(str("morphe_screen_miscellaneous_title"));
+        super(context, screen, "morphe_miscellaneous_screen",
+                "morphe_misc_screen_title", "morphe_miscellaneous_screen_summary");
     }
 
     @Override
@@ -66,9 +69,15 @@ public class MiscellaneousPreferenceCategory extends ConditionalPreferenceCatego
     public void addPreferences(Context context) {
         MorpheAboutPreference.showVancedAsPastContributor(false);
         Preference about = new MorpheAboutPreference(context);
-        about.setTitle(str("morphe_about_title"));
+        about.setTitle(str("morphe_about_screen_title"));
         about.setSummary(str("morphe_about_summary"));
         addPreference(about);
+
+        addPreference(new SeekBarSettingPreference(context, SharedSettings.SETTINGS_NEW_INDICATOR_DAYS));
+        Preference clearNewIndicator = new ClearNewSettingsIndicatorPreference(context);
+        clearNewIndicator.setTitle(str("morphe_settings_new_indicator_clear_title"));
+        clearNewIndicator.setSummary(str("morphe_settings_new_indicator_clear_summary"));
+        addPreference(clearNewIndicator);
 
         ImportExportPreference importPref = new ImportExportPreference(context);
         importPref.setTitle(str("morphe_pref_import_export_title"));
@@ -128,6 +137,14 @@ public class MiscellaneousPreferenceCategory extends ConditionalPreferenceCatego
             addPreference(new BooleanSettingPreference(
                     context,
                     Settings.SANITIZE_SHARING_LINKS
+            ));
+            addPreference(new CustomDialogListPreference(
+                    context,
+                    Settings.SHARE_LINK_DOMAIN
+            ));
+            addPreference(new StringSettingPreference(
+                    context,
+                    Settings.SHARE_LINK_CUSTOM_DOMAIN
             ));
         }
         if (SharePostContentPatch.isPatchIncluded()) {

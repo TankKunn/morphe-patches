@@ -7,6 +7,7 @@
 
 package app.morphe.patches.reddit.layout.post
 
+import app.morphe.patcher.extensions.InstructionExtensions.addInstructions
 import app.morphe.patcher.extensions.InstructionExtensions.addInstructionsWithLabels
 import app.morphe.patcher.extensions.InstructionExtensions.getInstruction
 import app.morphe.patcher.patch.mutableClassDefBy
@@ -25,6 +26,8 @@ import app.morphe.patches.reddit.misc.version.versionCheckPatch
 import app.morphe.patches.reddit.shared.Constants.COMPATIBILITY_REDDIT
 import app.morphe.util.addInstructionsAtControlFlowLabel
 import app.morphe.util.setExtensionIsPatchIncluded
+import com.android.tools.smali.dexlib2.iface.instruction.OneRegisterInstruction
+import com.android.tools.smali.dexlib2.iface.instruction.TwoRegisterInstruction
 import com.android.tools.smali.dexlib2.iface.reference.MethodReference
 import java.util.logging.Logger
 
@@ -40,7 +43,7 @@ private const val EXTENSION_ROW_ARRANGEMENT_CLASS =
 @Suppress("unused")
 val customizePostLayoutPatch = patch(
     name = "Customize post layout",
-    description = "Adds options to show the view count of posts, to move the vote and comment buttons " +
+    description = "Adds options to show or hide the view count of posts, to move the vote and comment buttons " +
             "of posts to the right side, and to swap the vote and comment buttons. " +
             "Moving and swapping the buttons works with Reddit 2026.39.0 and newer."
 ) {
@@ -57,6 +60,8 @@ val customizePostLayoutPatch = patch(
 
         setExtensionIsPatchIncluded(EXTENSION_VIEW_COUNT_CLASS)
 
+        hideProfileViewCounts()
+
         if (is_2026_39_0_or_greater) {
             flipPostActionBar()
         } else {
@@ -64,6 +69,35 @@ val customizePostLayoutPatch = patch(
                 "'Customize post layout' action bar options require Reddit 2026.39.0+"
             )
         }
+    }
+}
+
+private fun hideProfileViewCounts() {
+    PostStatsCellDataMapperFingerprint.let {
+        val moveResultMatch = it.instructionMatches[1]
+        val resultRegister = moveResultMatch.getInstruction<OneRegisterInstruction>().registerA
+
+        it.method.addInstructions(
+            moveResultMatch.index + 1,
+            """
+                invoke-static/range { v$resultRegister .. v$resultRegister }, $EXTENSION_VIEW_COUNT_CLASS->hidePostStats(Ljava/lang/Object;)Ljava/lang/Object;
+                move-result-object v$resultRegister
+                check-cast v$resultRegister, ${it.method.returnType}
+            """
+        )
+    }
+
+    SubmittedCommentsFeedCommentStatsFingerprint.let {
+        val fieldMatch = it.instructionMatches[0]
+        val viewCountRegister = fieldMatch.getInstruction<TwoRegisterInstruction>().registerA
+
+        it.method.addInstructions(
+            fieldMatch.index + 1,
+            """
+                invoke-static/range { v$viewCountRegister .. v$viewCountRegister }, $EXTENSION_VIEW_COUNT_CLASS->hideCommentStats(Ljava/lang/Integer;)Ljava/lang/Integer;
+                move-result-object v$viewCountRegister
+            """
+        )
     }
 }
 
