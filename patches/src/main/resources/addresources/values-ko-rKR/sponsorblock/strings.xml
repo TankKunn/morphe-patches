@@ -14,9 +14,14 @@
         <string name="summary_key">"First 'item' text
 Second \"item\" text"</string>
 
+    Optional <setting key>_ai_hint strings are only read by the AI settings search and are never
+    shown in the app. Use them to describe what a setting does, or the problem it fixes, in
+    everyday words that are not already in the title or summary.
+
 -->
 <resources>
   <string name="morphe_sb_enabled_title">SponsorBlock 활성화하기</string>
+  <string name="morphe_sb_enabled_ai_hint">스폰서, 인트로, 아웃트로 및 기타 세그먼트를 자동으로 건너뜁니다</string>
   <string name="morphe_sb_enabled_summary">SponsorBlock은 YouTube 동영상의 성가신 부분을 건너뛰기 위한 크라우드소싱 시스템입니다</string>
   <string name="morphe_sb_voting_button_title">구간 투표 버튼 표시하기</string>
   <string name="morphe_sb_voting_button_summary">구간 투표 버튼을 추가합니다</string>
@@ -33,6 +38,13 @@ Second \"item\" text"</string>
   <string name="morphe_sb_toast_on_skip_duration_summary">건너뛰기 취소 알림 메시지가 화면에 표시되는 시간을 설정할 수 있습니다</string>
   <string name="morphe_sb_video_length_without_segments_title">건너뛸 구간이 제외된 시간 표시하기</string>
   <string name="morphe_sb_video_length_without_segments_summary">재생바에 표시되는 전체 동영상 길이에서 모든 구간을 제외합니다</string>
+  <string name="morphe_sb_chapters_title">SponsorBlock 챕터 표시</string>
+  <string name="morphe_sb_chapters_entry_1">안 함</string>
+  <string name="morphe_sb_chapters_entry_2">원본 챕터 선호</string>
+  <string name="morphe_sb_chapters_entry_3">SponsorBlock 챕터 선호</string>
+  <string name="morphe_sb_chapters_entry_4">원본 챕터와 결합</string>
+  <!-- Title of the list of chapters shown when the chapter title next to the video time is tapped. -->
+  <string name="morphe_sb_chapters_sheet_title">챕터</string>
   <string name="morphe_sb_create_segment_category_title">새 구간 추가하기</string>
   <string name="morphe_sb_create_new_segment_title">\'새 구간 만들기\' 버튼 표시하기</string>
   <string name="morphe_sb_create_new_segment_summary">새 SponsorBlock 구간을 제출할 수 있는 버튼을 동영상 플레이어에 추가합니다</string>
@@ -143,14 +155,17 @@ Second \"item\" text"</string>
   <string name="morphe_sb_vote_failed_timeout">구간에 투표할 수 없습니다 (응답 시간 초과)</string>
   <string name="morphe_sb_vote_failed_unknown_error">구간에 투표할 수 없습니다 (상태 코드: %1$s %2$s)</string>
   <string name="morphe_sb_vote_failed_forbidden">구간에 투표할 수 없습니다: %s</string>
+  <string name="morphe_sb_vote_title">세그먼트 투표</string>
   <string name="morphe_sb_vote_category">카테고리 변경</string>
   <string name="morphe_sb_vote_no_segments">투표할 구간이 없습니다</string>
   <!-- A segment start and end time, such as "02:10 to 03:40". -->
   <string name="morphe_sb_vote_segment_time_to_from">%1$s ~ %2$s</string>
   <!-- %s is the upvotes minus the downvotes of a segment, and can be negative. -->
-  <string name="morphe_sb_vote_segment_score">점수: %s</string>
+  <string name="morphe_sb_vote_segment_votes">투표 수 %s</string>
   <!-- Shown after the score of a segment that can no longer be removed by downvotes. -->
   <string name="morphe_sb_vote_segment_locked">잠금</string>
+  <!-- Title of a SponsorBlock chapter in the voting dialog. %s is the chapter name. -->
+  <string name="morphe_sb_vote_chapter_title">챕터: %s</string>
   <string name="morphe_sb_new_segment_choose_category">구간 카테고리를 선택하세요</string>
   <string name="morphe_sb_new_segment_disabled_category">이 카테고리는 비활성화되어 있습니다. 제출하려면 설정에서 활성화해야 합니다</string>
   <string name="morphe_sb_new_segment_title">새 SponsorBlock 구간</string>

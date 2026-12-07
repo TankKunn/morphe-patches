@@ -14,9 +14,14 @@
         <string name="summary_key">"First 'item' text
 Second \"item\" text"</string>
 
+    Optional <setting key>_ai_hint strings are only read by the AI settings search and are never
+    shown in the app. Use them to describe what a setting does, or the problem it fixes, in
+    everyday words that are not already in the title or summary.
+
 -->
 <resources>
   <string name="morphe_sb_enabled_title">ჩართეთ SponsorBlock</string>
+  <string name="morphe_sb_enabled_ai_hint">სპონსორების, ინტროების, აუტროებისა და სხვა სეგმენტების ავტომატური გამოტოვება</string>
   <string name="morphe_sb_enabled_summary">SponsorBlock არის კოლექტიური სისტემა YouTube ვიდეოების გამაღიზიანებელი ნაწილების გამოსატოვებლად</string>
   <string name="morphe_sb_voting_button_title">ხმის მიცემის ღილაკის ჩვენება</string>
   <string name="morphe_sb_voting_button_summary">ამატებს ღილაკს სეგმენტების დადებითი ან უარყოფითი შეფასებისთვის</string>
@@ -33,6 +38,13 @@ Second \"item\" text"</string>
   <string name="morphe_sb_toast_on_skip_duration_summary">განსაზღვრეთ, რამდენ ხანს დარჩეს გაუქმების შეტყობინება ხილვადი</string>
   <string name="morphe_sb_video_length_without_segments_title">ვიდეოს სიგრძის ჩვენება სეგმენტების გარეშე</string>
   <string name="morphe_sb_video_length_without_segments_summary">გამოკლებს ყველა სეგმენტს seekbar-ზე ჩვენებულ ვიდეოს საერთო ხანგრძლივობას</string>
+  <string name="morphe_sb_chapters_title">SponsorBlock-ის თავების ჩვენება</string>
+  <string name="morphe_sb_chapters_entry_1">არასოდეს</string>
+  <string name="morphe_sb_chapters_entry_2">ორიგინალი თავების and preferირება</string>
+  <string name="morphe_sb_chapters_entry_3">SponsorBlock-ის თავების preferირება</string>
+  <string name="morphe_sb_chapters_entry_4">გაერთიანება ორიგინალ თავებთან</string>
+  <!-- Title of the list of chapters shown when the chapter title next to the video time is tapped. -->
+  <string name="morphe_sb_chapters_sheet_title">თავები</string>
   <string name="morphe_sb_create_segment_category_title">ახალი სეგმენტების შექმნა</string>
   <string name="morphe_sb_create_new_segment_title">აჩვენე ღილაკი \'ახალი სეგმენტის შექმნა\'</string>
   <string name="morphe_sb_create_new_segment_summary">ამატებს ღილაკს ვიდეოპლეიერში, რაც საშუალებას გაძლევთ გაგზავნოთ SponsorBlock-ის ახალი სეგმენტები</string>
@@ -143,14 +155,17 @@ Second \"item\" text"</string>
   <string name="morphe_sb_vote_failed_timeout">სეგმენტზე ხმის მიცემა ვერ მოხერხდა (API-ის დრო დასრულდა)</string>
   <string name="morphe_sb_vote_failed_unknown_error">სეგმენტზე ხმის მიცემა ვერ მოხერხდა (სტატუსი: %1$s %2$s)</string>
   <string name="morphe_sb_vote_failed_forbidden">სეგმენტზე ხმის მიცემა ვერ მოხერხდა: %s</string>
+  <string name="morphe_sb_vote_title">ხმა given სეგმენტებზე</string>
   <string name="morphe_sb_vote_category">კატეგორიის შეცვლა</string>
   <string name="morphe_sb_vote_no_segments">ხმის მისაცემად სეგმენტები არ არსებობს</string>
   <!-- A segment start and end time, such as "02:10 to 03:40". -->
   <string name="morphe_sb_vote_segment_time_to_from">%1$s-დან %2$s-მდე</string>
   <!-- %s is the upvotes minus the downvotes of a segment, and can be negative. -->
-  <string name="morphe_sb_vote_segment_score">ქულა: %s</string>
+  <string name="morphe_sb_vote_segment_votes">ხმები %s</string>
   <!-- Shown after the score of a segment that can no longer be removed by downvotes. -->
   <string name="morphe_sb_vote_segment_locked">ჩაკეტილი</string>
+  <!-- Title of a SponsorBlock chapter in the voting dialog. %s is the chapter name. -->
+  <string name="morphe_sb_vote_chapter_title">თავი: %s</string>
   <string name="morphe_sb_new_segment_choose_category">აირჩიეთ სეგმენტის კატეგორია</string>
   <string name="morphe_sb_new_segment_disabled_category">კატეგორია გამორთულია პარამეტრებში. გაგზავნისთვის ჩართეთ კატეგორია</string>
   <string name="morphe_sb_new_segment_title">SponsorBlock-ის ახალი სეგმენტი</string>

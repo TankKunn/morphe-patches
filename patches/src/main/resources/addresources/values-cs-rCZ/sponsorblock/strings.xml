@@ -14,9 +14,14 @@
         <string name="summary_key">"First 'item' text
 Second \"item\" text"</string>
 
+    Optional <setting key>_ai_hint strings are only read by the AI settings search and are never
+    shown in the app. Use them to describe what a setting does, or the problem it fixes, in
+    everyday words that are not already in the title or summary.
+
 -->
 <resources>
   <string name="morphe_sb_enabled_title">Povolit SponsorBlock</string>
+  <string name="morphe_sb_enabled_ai_hint">Automaticky přeskakovat sponzory, úvody, závěry a další segmenty</string>
   <string name="morphe_sb_enabled_summary">SponsorBlock je systém s participací komunity pro přeskakování otravných částí videí na YouTube</string>
   <string name="morphe_sb_voting_button_title">Zobrazit tlačítko pro hlasování</string>
   <string name="morphe_sb_voting_button_summary">Přidá tlačítko pro hodnocení segmentů nahoru nebo dolů</string>
@@ -33,6 +38,13 @@ Second \"item\" text"</string>
   <string name="morphe_sb_toast_on_skip_duration_summary">Nastavte, jak dlouho zůstane viditelné oznámení o zrušení přeskočení</string>
   <string name="morphe_sb_video_length_without_segments_title">Zobrazit délku videa bez segmentů</string>
   <string name="morphe_sb_video_length_without_segments_summary">Odečítá všechny segmenty z celkové délky videa zobrazené na časové ose</string>
+  <string name="morphe_sb_chapters_title">Zobrazit kapitoly SponsorBlock</string>
+  <string name="morphe_sb_chapters_entry_1">Nikdy</string>
+  <string name="morphe_sb_chapters_entry_2">Preferovat původní kapitoly</string>
+  <string name="morphe_sb_chapters_entry_3">Preferovat kapitoly SponsorBlock</string>
+  <string name="morphe_sb_chapters_entry_4">Kombinovat s původními kapitolami</string>
+  <!-- Title of the list of chapters shown when the chapter title next to the video time is tapped. -->
+  <string name="morphe_sb_chapters_sheet_title">Kapitoly</string>
   <string name="morphe_sb_create_segment_category_title">Vytváření nových segmentů</string>
   <string name="morphe_sb_create_new_segment_title">Zobrazit tlačítko \'Vytvořit nový segment\'</string>
   <string name="morphe_sb_create_new_segment_summary">Přidá tlačítko do přehrávače videa, které vám umožní odeslat nové segmenty SponsorBlock</string>
@@ -142,14 +154,17 @@ Už existuje"</string>
   <string name="morphe_sb_vote_failed_timeout">Nelze hlasovat pro segment (API vypršel čas)</string>
   <string name="morphe_sb_vote_failed_unknown_error">Nelze hlasovat pro segment (stav: %1$s %2$s)</string>
   <string name="morphe_sb_vote_failed_forbidden">Nelze hlasovat pro segment: %s</string>
+  <string name="morphe_sb_vote_title">Hlasovat o segmentech</string>
   <string name="morphe_sb_vote_category">Změnit kategorii</string>
   <string name="morphe_sb_vote_no_segments">Nejsou žádné segmenty, pro které můžete hlasovat</string>
   <!-- A segment start and end time, such as "02:10 to 03:40". -->
   <string name="morphe_sb_vote_segment_time_to_from">%1$s až %2$s</string>
   <!-- %s is the upvotes minus the downvotes of a segment, and can be negative. -->
-  <string name="morphe_sb_vote_segment_score">Skóre: %s</string>
+  <string name="morphe_sb_vote_segment_votes">Hlasy %s</string>
   <!-- Shown after the score of a segment that can no longer be removed by downvotes. -->
   <string name="morphe_sb_vote_segment_locked">Zamknuto</string>
+  <!-- Title of a SponsorBlock chapter in the voting dialog. %s is the chapter name. -->
+  <string name="morphe_sb_vote_chapter_title">Kapitola: %s</string>
   <string name="morphe_sb_new_segment_choose_category">Vyberte kategorii segmentu</string>
   <string name="morphe_sb_new_segment_disabled_category">Kategorie je v nastavení vypnutá. Pro odeslání zapněte kategorii</string>
   <string name="morphe_sb_new_segment_title">Nová segmentace SponsorBlock</string>

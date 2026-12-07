@@ -1,6 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- Shared with YouTube and YT Music -->
 <!--
+    Copyright 2026 Morphe.
+    https://github.com/MorpheApp/morphe-patches
 
     Strings with new lines must be raw strings where they're wrapped in quotes and new lines are not encoded.
     Raw strings still require escaping embedded double quotes but escaping embedded single quotes is optional.
@@ -15,27 +17,25 @@
         <string name="summary_key">"First 'item' text
 Second \"item\" text"</string>
 
+    Optional <setting key>_ai_hint strings are only read by the AI settings search and are never
+    shown in the app. Use them to describe what a setting does, or the problem it fixes, in
+    everyday words that are not already in the title or summary.
+
 -->
 <resources>
   <!-- layout.theme.splashAnimationPatch -->
   <string name="morphe_splash_screen_style_title">تأثير حركة بدء التشغيل</string>
+  <string name="morphe_splash_screen_style_ai_hint">الشعار المتحرك الذي يظهر عند فتح التطبيق عند الإطلاق</string>
   <string name="morphe_splash_screen_style_entry_1">معطّل</string>
   <string name="morphe_splash_screen_style_entry_2">اللون</string>
   <string name="morphe_splash_screen_style_entry_3">لون Morphe</string>
   <string name="morphe_splash_screen_style_entry_4">أحادي اللون</string>
   <string name="morphe_splash_screen_style_entry_5">Morphe أحادي اللون</string>
-  <!-- misc.settings.settingsPatch -->
-  <string name="morphe_settings_new_indicator_days_title">تمييز الإعدادات الجديدة</string>
-  <string name="morphe_settings_new_indicator_days_summary">عدد الأيام التي تظهر فيها النقطة بجانب الإعدادات والخيارات التي أُضيفت بواسطة التحديث</string>
-  <string name="morphe_settings_new_indicator_days_off">متوقف</string>
-  <string name="morphe_settings_new_indicator_clear_title">تحديد كل الإعدادات كمُشاهدة</string>
-  <string name="morphe_settings_new_indicator_clear_summary">إزالة النقطة من كل الإعدادات والخيارات الجديدة</string>
-  <string name="morphe_settings_new_indicator_clear_dialog_title">تحديد كل الإعدادات كمُشاهدة؟</string>
-  <string name="morphe_settings_new_indicator_clear_dialog_message">تتم إزالة النقطة من كل الإعدادات والخيارات الجديدة. ستظل الإعدادات المضافة في التحديثات المستقبلية مميزة.</string>
   <!-- misc.initialization.initializationPatch -->
   <string name="morphe_restart_first_run">إعادة التشغيل لإنهاء الإعداد</string>
   <!-- layout.branding.baseCustomBrandingPatch -->
   <string name="morphe_custom_branding_name_title">اسم التطبيق</string>
+  <string name="morphe_custom_branding_name_ai_hint">الاسم المعروض تحت أيقونة التطبيق على الشاشة الرئيسية</string>
   <!-- layout.theme.baseThemePatch -->
   <string name="morphe_theme_color_dark_title">خلفية المظهر الداكن</string>
   <string name="morphe_theme_color_dark_entry_2">أسود خالص</string>
@@ -101,6 +101,7 @@ Second \"item\" text"</string>
 
 لتغيير الأيقونة في كل الأماكن، قم بالتعديل مرة أخرى وغيّر خيارات تعديل 'أيقونة التطبيق'"</string>
   <string name="morphe_custom_branding_notification_icon_title">رمز الإشعار</string>
+  <string name="morphe_custom_branding_notification_icon_ai_hint">الأيقونة الصغيرة في شريط الحالة والإشعارات</string>
   <string name="morphe_custom_branding_notification_icon_entry_1">مطابقة أيقونة التطبيق</string>
   <string name="morphe_custom_branding_notification_icon_entry_3">Morphe Play</string>
   <!-- misc.dns.checkWatchHistoryDomainNameResolutionPatch -->
@@ -112,6 +113,7 @@ Second \"item\" text"</string>
   <string name="morphe_spoof_video_streams_summary">"يُصلح مشاكل التشغيل لدى معظم المستخدمين عبر طلب تدفق فيديو متوافق
 
 إذا كنت من مستخدمي YouTube Premium، فقد لا تحتاج إلى هذا الإعداد"</string>
+  <string name="morphe_spoof_video_streams_ai_hint">يصلح الفيديوهات التي لا تعمل، أو تستمر في التحميل أو التوقف المؤقت، أو تظهر بها رسالة خطأ في التشغيل أو \'المحتوى غير متاح\'</string>
   <string name="morphe_spoof_video_streams_no_clients_toast">تعذر جلب أي تدفقات عميل</string>
   <!-- 'Default client' must use the same translation as morphe_spoof_video_streams_client_type_title -->
   <string name="morphe_spoof_video_streams_client_failing_dialog_title">العميل الافتراضي لا يعمل</string>
@@ -139,6 +141,40 @@ Second \"item\" text"</string>
   <string name="morphe_spoof_video_streams_client_type_title">العميل الافتراضي</string>
   <string name="morphe_spoof_video_streams_player_js_quack_title">استخدام QuackJS</string>
   <string name="morphe_spoof_video_streams_player_js_quack_summary">استخدام QuackJS بدلًا من yt-dlp-ejs (WebView) لإزالة التشويش</string>
+  <string name="morphe_spoof_video_streams_player_js_scriptlets_title">برمجيات JavaScript engine الصغيره</string>
+  <string name="morphe_spoof_video_streams_player_js_scriptlets_summary">"كود JavaScript يتم تشغيله في محرك JavaScript الخاص بـ WebView (V8)، قبل تحميل JavaScript الخاص بالمشغل
+
+يقوم المحرك فقط بفك تشفير تدفقات الفيديو للعملاء الذين يحتاجون ذلك"</string>
+  <!-- Translate only the lines that start with //, the other lines are code. -->
+  <string name="morphe_spoof_video_streams_player_js_scriptlets_failed">فشلت برمجيات JavaScript engine الصغيرة: %s</string>
+  <string name="morphe_spoof_video_streams_website_scriptlets_title">سكربتات صفحات الموقع الإلكتروني</string>
+  <string name="morphe_spoof_video_streams_website_scriptlets_summary">"يتم تشغيل كود JavaScript في صفحة الموقع الإلكتروني التي يفتحها عملاء الويب والويب للجوّال للحصول على جلسة البث، عند بدء تحميل الصفحة
+
+يمكن أن يتسبب حدوث خطأ في إيقاف تدفقات الفيديو لهؤلاء العملاء"</string>
+  <!-- Translate only the lines that start with //, the other lines are code. -->
+  <string name="morphe_spoof_video_streams_website_scriptlets_hint">"// يتم التشغيل مرة واحدة في كل صفحة، عند بدء تحميل الصفحة، وقبل مشغل الصفحة
+// يتم عرض الخطأ في إشعار. أعد تشغيل التطبيق بعد إجراء أي تغيير
+
+// قم بتعيين قيمة قبل أن يقرأها مشغل الصفحة
+Object.defineProperty(window, 'exampleFlag', { value: false });
+
+// قم بتغليف دالة الصفحة، مثل طلباتها الشبكية
+const pageFetch = window.fetch;
+window.fetch = function (input, init) {
+  return pageFetch.apply(this, arguments);
+};
+
+// تغيير البيانات التي تقوم الصفحة بقراءتها
+const parse = JSON.parse;
+JSON.parse = function (text, reviver) {
+  return parse.apply(this, arguments);
+};
+
+// شغّل الكود بمجرد تحميل الصفحة. يتم عرض console.error في سجل التصحيح
+document.addEventListener('DOMContentLoaded', () =&gt; {
+  console.error(document.title);
+});"</string>
+  <string name="morphe_spoof_video_streams_website_scriptlets_failed">فشلت سكربتات صفحة الموقع الإلكتروني: %s</string>
   <!-- Ensure this translation matches the translation of morphe_spoof_video_streams_no_clients_suggest_vr_toast -->
   <string name="morphe_spoof_video_streams_sign_in_android_vr_about_title">تسجيل الدخول إلى \'Android VR\'</string>
   <string name="morphe_spoof_video_streams_sign_in_android_vr_about_summary">يتطلب \'Android VR\' تسجيل دخول منفصل. انقر هنا للمتابعة</string>
@@ -205,6 +241,7 @@ Second \"item\" text"</string>
   <string name="morphe_disable_notification_media_seekbar_title">تعطيل شريط التمرير</string>
   <string name="morphe_disable_notification_media_seekbar_summary">يمنع سحب شريط التقدم على شاشة القفل ولوحة الإشعارات</string>
   <string name="morphe_seek_notification_media_prev_next_title">التمرير باستخدام أزرار السابق &amp; التالي</string>
+  <string name="morphe_seek_notification_media_prev_next_ai_hint">يجعل أزرار الإشعارات وشاشة القفل تتقدم للأمام والخلف بدلًا من تغيير المسارات</string>
   <string name="morphe_seek_notification_media_prev_next_summary">يغير عناصر التحكم لإشعار الوسائط، قفل الشاشة، وسماعات الرأس للتمرير بدلًا من تغيير الفيديوهات</string>
   <string name="morphe_seek_notification_media_rewind_length_title">مدة الترجيع</string>
   <string name="morphe_seek_notification_media_rewind_length_summary">عدد الثواني للترجيع باستخدام زر السابق</string>
@@ -227,6 +264,7 @@ Second \"item\" text"</string>
   <string name="morphe_force_original_audio_summary">يقوم دائمًا بتشغيل المقطع الصوتي الأصلي للفيديو بدلًا عن النسخة المدبلجة</string>
   <!-- misc.audio.silence.skipSilencePatch -->
   <string name="morphe_skip_silence_title">تخطي الصمت</string>
+  <string name="morphe_skip_silence_ai_hint">يتخطَّى الأجزاء الهادئة التي لا تحتوي على صوت</string>
   <string name="morphe_skip_silence_summary">يتخطى تلقائيًا فترات الصمت في صوت الفيديو</string>
   <string name="morphe_skip_silence_minimum_pause_title">الحد الأدنى لمدة التوقف</string>
   <string name="morphe_skip_silence_minimum_pause_summary">يتم تقصير فترات التوقف التي تبلغ هذه المدة أو أكثر فقط. ويسري هذا عند بدء الفيديو التالي</string>
@@ -284,6 +322,7 @@ Second \"item\" text"</string>
   <string name="morphe_replace_links_with_shortener_summary">يُلزم استخدام تنسيق رابط \'youtu.be\' المختصر للفيديوهات</string>
   <!-- video.quality.rememberVideoQualityPatch -->
   <string name="morphe_remember_video_quality_last_selected_title">تذكر جودة الفيديو</string>
+  <string name="morphe_remember_video_quality_last_selected_ai_hint">يحتفظ بالجودة التي اخترتها بدلًا من أن يقوم التطبيق بتغييرها</string>
   <string name="morphe_remember_video_quality_last_selected_summary">يطبق تحديد الجودة اليدوي على كل الفيديوهات المستقبلية</string>
   <string name="morphe_remember_video_quality_last_selected_toast_title">إشعارات تغيير الجودة</string>
   <string name="morphe_remember_video_quality_last_selected_toast_summary">يعرض إشعارًا عند حفظ جودة افتراضية جديدة</string>
@@ -338,6 +377,7 @@ Second \"item\" text"</string>
   <string name="morphe_external_potoken_provider_expired_dialog_turn_on">تشغيل</string>
   <!-- misc.spoof.appversion.spoofAppVersionPatch -->
   <string name="morphe_spoof_app_version_title">إصدار تطبيق وهمي</string>
+  <string name="morphe_spoof_app_version_ai_hint">إعادة مظهر وتخطيط أقدم للتطبيق</string>
   <string name="morphe_spoof_app_version_summary">يجعل الخادم يعتقد أنك تستخدم إصدارًا أقدم من التطبيق لاستعادة ميزات الواجهة القديمة</string>
   <string name="morphe_spoof_app_version_user_dialog_message">"سيتم تغيير إصدار التطبيق إلى إصدار أقدم.
 
@@ -411,6 +451,24 @@ Second \"item\" text"</string>
   <string name="morphe_navigation_bar_screen_summary">اختر الأزرار التي تظهر في شريط التنقل السفلي</string>
   <string name="morphe_toolbar_screen_title">شريط الأدوات</string>
   <string name="morphe_toolbar_screen_summary">اختر المكونات التي تظهر في شريط الأدوات</string>
+  <!-- misc.settings.settingsPatch -->
+  <string name="morphe_settings_group_content_title">المحتوى</string>
+  <string name="morphe_settings_group_playback_title">التشغيل</string>
+  <string name="morphe_settings_group_integrations_title">التكاملات</string>
+  <string name="morphe_settings_group_app_title">التطبيق</string>
+  <string name="morphe_comments_screen_title">التعليقات</string>
+  <string name="morphe_feed_screen_title">الخلاصة</string>
+  <string name="morphe_player_screen_title">المشغل</string>
+  <string name="morphe_video_screen_title">الفيديو</string>
+  <string name="morphe_general_title">عام</string>
+  <string name="morphe_navigation_screen_title">التنقل</string>
+  <string name="morphe_privacy_screen_title">الخصوصية &amp; الروابط</string>
+  <string name="morphe_morphe_settings_screen_title">الإعدادات &amp; النسخ الاحتياطي</string>
+  <string name="morphe_settings_search_bar_title">عرض شريط البحث في الإعدادات</string>
+  <string name="morphe_settings_search_bar_summary">تعرض شاشة الإعدادات شريط بحث مع زري اللغة ولمحة، بدلًا من اسم الإعدادات وزر البحث</string>
+  <string name="morphe_video_quality_category_title">الجودة</string>
+  <string name="morphe_video_audio_category_title">الصوت</string>
+  <string name="morphe_video_picture_category_title">الصورة</string>
   <!-- Shared strings -->
   <string name="morphe_duration_1s">1 ثانية</string>
   <string name="morphe_duration_2s">2 ثانية</string>
@@ -430,14 +488,10 @@ Second \"item\" text"</string>
   <string name="morphe_change_start_page_entry_search">البحث</string>
   <string name="morphe_change_start_page_entry_subscriptions">الاشتراكات</string>
   <string name="morphe_change_start_page_title">صفحة البدء</string>
+  <string name="morphe_change_start_page_ai_hint">أي تبويب أو صفحة يفتح عليها التطبيق، مثل الاشتراكات، استكشاف أو المكتبة</string>
   <string name="morphe_action_buttons_screen_title">أزرار الإجراء</string>
-  <string name="morphe_comments_screen_title">التعليقات</string>
-  <string name="morphe_feed_screen_title">الخلاصة</string>
   <string name="morphe_flyout_menu_screen_title">القائمة المنبثقة</string>
-  <string name="morphe_general_title">عام</string>
   <string name="morphe_miniplayer_screen_title">المشغل المصغر</string>
-  <string name="morphe_player_screen_title">المشغل</string>
-  <string name="morphe_video_screen_title">الفيديو</string>
   <string name="morphe_appearance_title">المظهر</string>
   <string name="morphe_cancel">إلغاء</string>
   <string name="morphe_comments_screen_summary">اختر المكونات التي تظهر في قسم التعليقات</string>
@@ -447,6 +501,7 @@ Second \"item\" text"</string>
   <string name="morphe_download_force_4k_title">فرض توفُّر تنزيل 4K</string>
   <string name="morphe_glass_opacity_title">شفافية الزجاج</string>
   <string name="morphe_header_logo_title">علامة الشعار</string>
+  <string name="morphe_header_logo_ai_hint">الشعار في الزاوية العليا اليمنى من شاشة البداية</string>
   <string name="morphe_hide_action_bar_title">إخفاء شريط الإجراءات</string>
   <string name="morphe_hide_cast_button_title">إخفاء زر البث</string>
   <string name="morphe_hide_comments_button_title">إخفاء زر التعليقات</string>

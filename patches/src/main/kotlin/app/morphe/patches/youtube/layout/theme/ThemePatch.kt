@@ -12,10 +12,12 @@
 
 package app.morphe.patches.youtube.layout.theme
 
+import app.morphe.patcher.Fingerprint
 import app.morphe.patcher.extensions.InstructionExtensions.addInstruction
 import app.morphe.patcher.extensions.InstructionExtensions.addInstructions
 import app.morphe.patcher.extensions.InstructionExtensions.getInstruction
 import app.morphe.patcher.extensions.InstructionExtensions.replaceInstruction
+import app.morphe.patcher.fieldAccess
 import app.morphe.patcher.methodCall
 import app.morphe.patcher.patch.PatchException
 import app.morphe.patcher.patch.listDecodableFiles
@@ -38,7 +40,6 @@ import app.morphe.patches.shared.layout.theme.lithoDrawableColorHook
 import app.morphe.patches.shared.layout.theme.patchedThemeColorDark
 import app.morphe.patches.shared.layout.theme.patchedThemeColorLight
 import app.morphe.patches.shared.layout.theme.usePatchedThemeColor
-import app.morphe.patches.shared.misc.litho.filter.addLithoFilter
 import app.morphe.patches.shared.misc.settings.preference.BasePreference
 import app.morphe.patches.shared.misc.settings.preference.InputType
 import app.morphe.patches.shared.misc.settings.preference.ListPreference
@@ -46,8 +47,8 @@ import app.morphe.patches.shared.misc.settings.preference.SwitchPreference
 import app.morphe.patches.shared.misc.settings.preference.TextPreference
 import app.morphe.patches.shared.misc.settings.preference.noTitleUnsortedPreferenceCategory
 import app.morphe.patches.youtube.layout.seekbar.seekbarColorPatch
+import app.morphe.patches.youtube.misc.engagement.engagementPanelHookPatch
 import app.morphe.patches.youtube.misc.extension.sharedExtensionPatch
-import app.morphe.patches.youtube.misc.litho.filter.lithoFilterPatch
 import app.morphe.patches.youtube.misc.navigation.addBottomBarContainerHook
 import app.morphe.patches.youtube.misc.navigation.navigationBarHookPatch
 import app.morphe.patches.youtube.misc.playertype.playerTypeHookPatch
@@ -64,14 +65,13 @@ import app.morphe.patches.youtube.misc.settings.settingsPatch
 import app.morphe.patches.youtube.shared.Constants.COMPATIBILITY_YOUTUBE
 import app.morphe.patches.youtube.shared.LayoutConstructorFingerprint
 import app.morphe.util.findInstructionIndicesReversedOrThrow
+import app.morphe.util.indexOfFirstInstructionReversedOrThrow
 import app.morphe.util.insertLiteralOverride
+import com.android.tools.smali.dexlib2.Opcode
 import com.android.tools.smali.dexlib2.iface.instruction.FiveRegisterInstruction
 import com.android.tools.smali.dexlib2.iface.instruction.OneRegisterInstruction
 
 private const val EXTENSION_CLASS = "Lapp/morphe/extension/youtube/patches/theme/ThemePatch;"
-
-private const val DESCRIPTION_FADE_FILTER =
-    $$"Lapp/morphe/extension/youtube/patches/theme/ThemePatch$DescriptionFadeFilter;"
 
 /** The background of the light theme, and also the white the app draws over a video. */
 private const val STATIC_WHITE_COLOR_NAME = "yt_white1"
@@ -396,8 +396,8 @@ val themePatch = baseThemePatch(
             settingsPatch,
             seekbarColorPatch,
             versionCheckPatch,
-            // The fade of the collapsed description is removed.
-            lithoFilterPatch,
+            // The colors of the gradients are changed only in the description panel.
+            engagementPanelHookPatch,
             // The system bars of the Shorts player get the dark theme color.
             navigationBarHookPatch,
             playerTypeHookPatch,
@@ -420,8 +420,58 @@ val themePatch = baseThemePatch(
         // The feed video cards have the same color as backgrounds that are themed.
         lithoDrawableColorHook("$EXTENSION_CLASS->getFeedCardColor(Landroid/graphics/drawable/Drawable;I)I")
 
-        // The fade at the end of the collapsed description is removed with a theme color.
-        addLithoFilter(DESCRIPTION_FADE_FILTER)
+        // The colors of the linear gradients of Elements components are values the server gives, and they are not
+        // passed through the color hook of the other Litho components. A gradient that fades into the background,
+        // such as the fade at the end of the collapsed description, is composited as an eraser instead.
+        ElementsLinearGradientConstructorFingerprint.matchAll().forEach { constructor ->
+            constructor.method.apply {
+                addInstructions(
+                    0,
+                    """
+                        invoke-static/range { p4 .. p4 }, $EXTENSION_CLASS->getGradientColors([I)[I
+                        move-result-object p4
+                    """
+                )
+
+                addInstruction(
+                    indexOfFirstInstructionReversedOrThrow(Opcode.RETURN_VOID),
+                    "invoke-static/range { p0 .. p4 }, $EXTENSION_CLASS->setGradientColors(" +
+                            "Ljava/lang/Object;FLandroid/graphics/PointF;Landroid/graphics/PointF;[I)V"
+                )
+            }
+
+            // The image drawable that draws the gradient over its image.
+            Fingerprint(
+                returnType = "V",
+                parameters = listOf("Landroid/graphics/Canvas;"),
+                filters = listOf(
+                    fieldAccess(
+                        opcode = Opcode.IGET_OBJECT,
+                        definingClass = "this",
+                        type = constructor.classDef.type
+                    )
+                )
+            ).let {
+                val gradientField = it.instructionMatches.first().getFieldAccessed()
+
+                // The registers that are not parameters are free at the start of the method.
+                // A gradient whose colors changed is made again from its colors, as when the bounds change.
+                it.method.addInstructions(
+                    0,
+                    """
+                        iget-object v0, p0, $gradientField
+                        invoke-static { p0, v0 }, $EXTENSION_CLASS->onGradientDraw(Landroid/graphics/drawable/Drawable;Ljava/lang/Object;)Z
+                        move-result v0
+                        if-eqz v0, :draw
+                        invoke-virtual { p0 }, Landroid/graphics/drawable/Drawable;->getBounds()Landroid/graphics/Rect;
+                        move-result-object v0
+                        invoke-virtual { p0, v0 }, Landroid/graphics/drawable/Drawable;->onBoundsChange(Landroid/graphics/Rect;)V
+                        :draw
+                        nop
+                    """
+                )
+            }
+        }
 
         // The view below the ambient mode image is always black, and 21.47+ shows it behind the whole watch page.
         // The extension also screens the ambient mode image and its scrim, which fade to black, with the same color.
@@ -478,7 +528,7 @@ val themePatch = baseThemePatch(
             )
         }
 
-        PreferenceScreen.GENERAL.addPreferences(
+        PreferenceScreen.APPEARANCE.addPreferences(
             *colorPreferences,
             SwitchPreference("morphe_gradient_loading_screen", summary = true)
         )
@@ -649,6 +699,40 @@ val themePatch = baseThemePatch(
                     it.instructionMatches.first().index,
                     false
                 )
+            }
+        }
+
+        // A transparent top bar and tabs bar of a channel page show the previous page through them
+        // while the channel page slides in over it. They keep the background of the theme instead.
+        // The transparent top bar itself is kept, as the gradient at the top of the 'You' tab goes on below it.
+        // With Interface ambient colors (Ambient mode patch) a glowing page keeps them transparent,
+        // so the glow goes on below them.
+        if (is_21_35_or_greater) {
+            val transparentTopBar = "$EXTENSION_CLASS->useTransparentTopBar(Z)Z"
+            // The header of a page, such as the one of a channel, gets the background of the theme
+            // only while the page transition flag is off. The channel flag (21.41+) is not found in older targets.
+            listOf(
+                PageTransitionTopBarBackgroundFeatureFlagFingerprint,
+                ChannelHeaderBelowTopBarFeatureFlagFingerprint
+            ).forEach { fingerprint ->
+                fingerprint.matchAllMethodIndicesForEach(requireMatches = false) { index ->
+                    insertLiteralOverride(index, transparentTopBar)
+                }
+            }
+
+            // The tabs bar of a page is left without a background while the transparent top bar is on.
+            TabsBarTransparentTopBarFeatureFlagFingerprint.matchOrNull()?.let {
+                it.method.insertLiteralOverride(it.instructionMatches.last().index, transparentTopBar)
+            }
+        }
+
+        // https://github.com/MorpheApp/morphe-patches/issues/5922
+        // The channel flag above also turns off the frosted top bar. With this flag, the status bar of a page
+        // without a header, such as the home feed, is then dimmed with translucent black over the top bar.
+        // The status bar follows the top bar on every page instead, as in older targets.
+        if (is_21_44_or_greater) {
+            StatusBarScrollColorOnlyWithHeaderFeatureFlagFingerprint.let {
+                it.method.insertLiteralOverride(it.instructionMatches.first().index, false)
             }
         }
 

@@ -14,9 +14,14 @@
         <string name="summary_key">"First 'item' text
 Second \"item\" text"</string>
 
+    Optional <setting key>_ai_hint strings are only read by the AI settings search and are never
+    shown in the app. Use them to describe what a setting does, or the problem it fixes, in
+    everyday words that are not already in the title or summary.
+
 -->
 <resources>
   <string name="morphe_sb_enabled_title">Vula iSponsorBlock</string>
+  <string name="morphe_sb_enabled_ai_hint">Skipha abaxhasi, izingeniso, iziphetho kanye nezinye izigaba ngokuzenzakalela</string>
   <string name="morphe_sb_enabled_summary">iSponsorBlock uhlelo olusebenzisana nabantu ukuze kugwenywe izingxenye eziphazamisayo zemividiyo yeYouTube</string>
   <string name="morphe_sb_voting_button_title">Khombisa inkinobho yokuvota</string>
   <string name="morphe_sb_voting_button_summary">Yengeza inkinobho yokuvota ngenhla noma ngaphansi kwezingxenye</string>
@@ -33,6 +38,13 @@ Second \"item\" text"</string>
   <string name="morphe_sb_toast_on_skip_duration_summary">Khetha ukuthi isaziso sokukhansela ihlale ibonakala isikhathi esingakanani</string>
   <string name="morphe_sb_video_length_without_segments_title">Khombisa ubude bwevidiyo ngaphandle kwezingxenye</string>
   <string name="morphe_sb_video_length_without_segments_summary">Kukhipha zonke izingxenye ekubeni kube yisikhathi sonke sevidiyo ekhonjiswe ku-seekbar</string>
+  <string name="morphe_sb_chapters_title">Khombisa izahluko ze-SponsorBlock</string>
+  <string name="morphe_sb_chapters_entry_1">Akukaze kwenzeke</string>
+  <string name="morphe_sb_chapters_entry_2">Khetha izahluko zokuqala</string>
+  <string name="morphe_sb_chapters_entry_3">Khetha izahluko ze-SponsorBlock</string>
+  <string name="morphe_sb_chapters_entry_4">Hlanganisa nezahluko zokuqala</string>
+  <!-- Title of the list of chapters shown when the chapter title next to the video time is tapped. -->
+  <string name="morphe_sb_chapters_sheet_title">Izahluko</string>
   <string name="morphe_sb_create_segment_category_title">Ukudala izingxenye ezintsha</string>
   <string name="morphe_sb_create_new_segment_title">Khombisa inkinobho ethi \'Dala isigaba esisha\'</string>
   <string name="morphe_sb_create_new_segment_summary">Yenza inkinobho kumdlali wevidiyo evumela ukuthi uthumele izigaba ezintsha ze-SponsorBlock</string>
@@ -143,14 +155,17 @@ Sekukhona"</string>
   <string name="morphe_sb_vote_failed_timeout">Akukwazi ukuvota isigaba (i-API iphelile isikhathi)</string>
   <string name="morphe_sb_vote_failed_unknown_error">Akukwazi ukuvota isigaba (isimo: %1$s %2$s)</string>
   <string name="morphe_sb_vote_failed_forbidden">Akukwazi ukuvota isigaba: %s</string>
+  <string name="morphe_sb_vote_title">Votela izigaba</string>
   <string name="morphe_sb_vote_category">Shintsha uhlobo</string>
   <string name="morphe_sb_vote_no_segments">Azikho izigaba zokuvotela</string>
   <!-- A segment start and end time, such as "02:10 to 03:40". -->
   <string name="morphe_sb_vote_segment_time_to_from">%1$s kuya ku %2$s</string>
   <!-- %s is the upvotes minus the downvotes of a segment, and can be negative. -->
-  <string name="morphe_sb_vote_segment_score">Amaphuzu: %s</string>
+  <string name="morphe_sb_vote_segment_votes">Amavoti %s</string>
   <!-- Shown after the score of a segment that can no longer be removed by downvotes. -->
   <string name="morphe_sb_vote_segment_locked">Kukhiyiwe</string>
+  <!-- Title of a SponsorBlock chapter in the voting dialog. %s is the chapter name. -->
+  <string name="morphe_sb_vote_chapter_title">Isahluko: %s</string>
   <string name="morphe_sb_new_segment_choose_category">Khetha uhlobo lwesigaba</string>
   <string name="morphe_sb_new_segment_disabled_category">Uhlobo lucishiwe ezilungiselelweni. Vula uhlobo ukuze uthumele</string>
   <string name="morphe_sb_new_segment_title">Isigaba esisha se-SponsorBlock</string>

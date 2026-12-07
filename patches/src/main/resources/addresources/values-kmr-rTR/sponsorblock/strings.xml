@@ -14,9 +14,14 @@
         <string name="summary_key">"First 'item' text
 Second \"item\" text"</string>
 
+    Optional <setting key>_ai_hint strings are only read by the AI settings search and are never
+    shown in the app. Use them to describe what a setting does, or the problem it fixes, in
+    everyday words that are not already in the title or summary.
+
 -->
 <resources>
   <string name="morphe_sb_enabled_title">SponsorBlock\'ê bidarixe</string>
+  <string name="morphe_sb_enabled_ai_hint">Sponsor, intro, outro û segmendên din bi awayekî otomatîk derbas bike</string>
   <string name="morphe_sb_enabled_summary">SponsorBlock ji hêla gel ve hatî çêkirin ku beşên tûj ên vîdyoyên YouTube\'ê derbas bike</string>
   <string name="morphe_sb_voting_button_title">Nîşanê bi kurtike bide</string>
   <string name="morphe_sb_voting_button_summary">Bi kurtike rojkirin an kêmkirina beşan deşt bike</string>
@@ -33,6 +38,13 @@ Second \"item\" text"</string>
   <string name="morphe_sb_toast_on_skip_duration_summary">Destbîne ku îşaretê çiqas dirêj xuya bimîne</string>
   <string name="morphe_sb_video_length_without_segments_title">Dirêjiya vîdyoyê bêyî beşan nîşan bide</string>
   <string name="morphe_sb_video_length_without_segments_summary">Hemû beşan ji dirêjiya tevahiya vîdyoyê ya ku li ser bara dîtinê tê nîşan dan derbas bike</string>
+  <string name="morphe_sb_chapters_title">Beşên SponsorBlock nîşan bide</string>
+  <string name="morphe_sb_chapters_entry_1">Tu carî</string>
+  <string name="morphe_sb_chapters_entry_2">Beşên orîjînal tercîh bike</string>
+  <string name="morphe_sb_chapters_entry_3">Beşên SponsorBlock tercîh bike</string>
+  <string name="morphe_sb_chapters_entry_4">Bi beşên orîjînal re bingihîne</string>
+  <!-- Title of the list of chapters shown when the chapter title next to the video time is tapped. -->
+  <string name="morphe_sb_chapters_sheet_title">Beşav</string>
   <string name="morphe_sb_create_segment_category_title">Çêkirina beşên nû</string>
   <string name="morphe_sb_create_new_segment_title">Butona \'Çêkirina beşa nû\' nîşan bide</string>
   <string name="morphe_sb_create_new_segment_summary">Butonekê li ser lîstikvanê vîdyoyê zêde bike ku bihêle hûn beşên nû yên SponsorBlock\'ê bidin</string>
@@ -143,14 +155,17 @@ Jixwe heye"</string>
   <string name="morphe_sb_vote_failed_timeout">Nikare ji bo segmentê deng bide (dema API qediya)</string>
   <string name="morphe_sb_vote_failed_unknown_error">Nikare ji bo segmentê deng bide (statû: %1$s %2$s)</string>
   <string name="morphe_sb_vote_failed_forbidden">Nikare ji bo segmentê deng bide: %s</string>
+  <string name="morphe_sb_vote_title">Li ser segmendan vote bide</string>
   <string name="morphe_sb_vote_category">Kategoriyê biguherîne</string>
   <string name="morphe_sb_vote_no_segments">Ji bo dengdanê segmentek tune ye</string>
   <!-- A segment start and end time, such as "02:10 to 03:40". -->
   <string name="morphe_sb_vote_segment_time_to_from">%1$s heta %2$s</string>
   <!-- %s is the upvotes minus the downvotes of a segment, and can be negative. -->
-  <string name="morphe_sb_vote_segment_score">Xal: %s</string>
+  <string name="morphe_sb_vote_segment_votes">Vote %s</string>
   <!-- Shown after the score of a segment that can no longer be removed by downvotes. -->
   <string name="morphe_sb_vote_segment_locked">Girtî</string>
+  <!-- Title of a SponsorBlock chapter in the voting dialog. %s is the chapter name. -->
+  <string name="morphe_sb_vote_chapter_title">Beşav: %s</string>
   <string name="morphe_sb_new_segment_choose_category">Kategoriyê ji bo segmenta nû hilbijêre</string>
   <string name="morphe_sb_new_segment_disabled_category">Kategorî di mîhengan de neçalak e. Ji bo şandinê kategoriyê çalak bike</string>
   <string name="morphe_sb_new_segment_title">Segmenta SponsorBlock a nû</string>

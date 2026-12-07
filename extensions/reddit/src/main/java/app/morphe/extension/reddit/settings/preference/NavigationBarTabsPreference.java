@@ -11,17 +11,17 @@ import static app.morphe.extension.shared.StringRef.str;
 import static app.morphe.extension.shared.settings.preference.ColorPickerPreference.DISABLED_ALPHA;
 
 import android.annotation.SuppressLint;
-import android.app.Dialog;
 import android.content.Context;
 import android.content.res.ColorStateList;
 import android.graphics.Typeface;
 import android.preference.Preference;
-import android.util.Pair;
+import android.text.InputType;
 import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.HapticFeedbackConstants;
 import android.view.MotionEvent;
 import android.view.View;
+import android.widget.EditText;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
@@ -32,9 +32,12 @@ import androidx.annotation.Nullable;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 
+import app.morphe.extension.reddit.patches.CustomFeedShortcut;
 import app.morphe.extension.reddit.patches.HideNavigationButtonsPatch;
 import app.morphe.extension.reddit.patches.NavigationProfileButtonPatch;
+import app.morphe.extension.reddit.patches.NavigationShortcuts;
 import app.morphe.extension.reddit.settings.Settings;
 import app.morphe.extension.shared.ResourceType;
 import app.morphe.extension.shared.ResourceUtils;
@@ -80,9 +83,12 @@ public final class NavigationBarTabsPreference extends Preference implements Set
         List<String> removed = new ArrayList<>();
         HideNavigationButtonsPatch.computeTabLists(visible, removed);
 
+        String favoriteSubreddit = NavigationShortcuts.getFavoriteSubreddit();
+        String customFeedName = CustomFeedShortcut.getChosenName();
         List<String> labels = new ArrayList<>(visible.size());
         for (String name : visible) {
-            labels.add(getTabLabel(context, name, offeredTabs.getOrDefault(name, 0)));
+            labels.add(getTabLabel(context, name, getOfferedLabelResId(offeredTabs, name),
+                    favoriteSubreddit, customFeedName));
         }
         setSummary(String.join(" · ", labels));
     }
@@ -98,42 +104,64 @@ public final class NavigationBarTabsPreference extends Preference implements Set
         final int textColor = ThemeUtils.getDialogTextColor();
 
         Editor editor = new Editor(context, textColor);
+        String initialFavorite = editor.pendingFavorite;
+        String initialCustomFeedPath = editor.pendingCustomFeedPath;
+        String initialCustomFeedName = editor.pendingCustomFeedName;
         for (String name : visibleTabs) {
             editor.addVisibleRow(name);
         }
         for (String name : removedTabs) {
             editor.addRemovedRow(name);
         }
-        editor.updateRemovedHeading();
+        editor.updateEditorState();
 
-        Pair<Dialog, LinearLayout> dialogPair = CustomDialog.create(
-                context,
-                str("morphe_navigation_bar_tabs_title"),
-                null,
-                null,
-                str("morphe_settings_save"),
-                () -> {
+        CustomDialog customDialog = new CustomDialog.Builder(context)
+                .setTitle(str("morphe_navigation_bar_tabs_title"))
+                .setOkButton(str("morphe_settings_save"), () -> {
                     List<String> newVisible = collectTags(editor.visibleContainer);
                     List<String> newRemoved = collectTags(editor.removedContainer);
-                    if (!newVisible.equals(initialVisible) || !newRemoved.equals(initialRemoved)) {
+                    boolean listsChanged = !newVisible.equals(initialVisible) || !newRemoved.equals(initialRemoved);
+                    if (listsChanged) {
                         HideNavigationButtonsPatch.saveTabLists(newVisible, newRemoved);
-                        updateFromSetting();
-                        AbstractPreferenceFragment.setRestartNeeded();
                     }
-                },
-                () -> {},
-                str("morphe_settings_reset"),
-                () -> {
-                    if (!Settings.NAVIGATION_BAR_TABS.isSetToDefault()) {
-                        Settings.NAVIGATION_BAR_TABS.resetToDefault();
-                        updateFromSetting();
-                        AbstractPreferenceFragment.setRestartNeeded();
-                    }
-                },
-                true
-        );
 
-        LinearLayout mainLayout = dialogPair.second;
+                    // A removed shortcut forgets its subreddit or feed.
+                    String newFavorite = newVisible.contains(NavigationShortcuts.FAVORITE_ID)
+                            ? editor.pendingFavorite
+                            : null;
+                    String newCustomFeedPath = newVisible.contains(NavigationShortcuts.CUSTOM_FEED_ID)
+                            ? editor.pendingCustomFeedPath
+                            : null;
+                    String newCustomFeedName = newCustomFeedPath == null ? null : editor.pendingCustomFeedName;
+                    boolean shortcutsChanged = !Objects.equals(newFavorite, initialFavorite)
+                            || !Objects.equals(newCustomFeedPath, initialCustomFeedPath)
+                            || !Objects.equals(newCustomFeedName, initialCustomFeedName);
+                    if (shortcutsChanged) {
+                        NavigationShortcuts.setFavoriteSubreddit(newFavorite);
+                        CustomFeedShortcut.setChosen(newCustomFeedPath, newCustomFeedName);
+                    }
+
+                    if (listsChanged || shortcutsChanged) {
+                        updateFromSetting();
+                        AbstractPreferenceFragment.setRestartNeeded();
+                    }
+                })
+                .setCancelButton()
+                .setNeutralButton(str("morphe_settings_reset"), () -> {
+                    boolean changed = !Settings.NAVIGATION_BAR_TABS.isSetToDefault()
+                            || !Settings.NAVIGATION_BAR_FAVORITE_SUBREDDIT.isSetToDefault()
+                            || !Settings.NAVIGATION_BAR_CUSTOM_FEED.isSetToDefault()
+                            || !Settings.NAVIGATION_BAR_CUSTOM_FEED_NAME.isSetToDefault();
+                    if (changed) {
+                        Settings.NAVIGATION_BAR_TABS.resetToDefault();
+                        NavigationShortcuts.setFavoriteSubreddit(null);
+                        CustomFeedShortcut.setChosen(null, null);
+                        updateFromSetting();
+                        AbstractPreferenceFragment.setRestartNeeded();
+                    }
+                })
+                .build();
+
 
         TextView messageView = new TextView(context);
         messageView.setText(str(NavigationProfileButtonPatch.isPatchIncluded()
@@ -145,16 +173,16 @@ public final class NavigationBarTabsPreference extends Preference implements Set
                 LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT);
         messageParams.bottomMargin = Dim.dp12;
-        mainLayout.addView(messageView, mainLayout.getChildCount() - 1, messageParams);
+        customDialog.addContent(messageView, messageParams);
 
         ScrollView scrollView = new ScrollView(context);
         scrollView.setVerticalScrollBarEnabled(false);
         scrollView.setOverScrollMode(View.OVER_SCROLL_NEVER);
         scrollView.addView(editor.content);
-        mainLayout.addView(scrollView, mainLayout.getChildCount() - 1,
+        customDialog.addContent(scrollView,
                 new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1.0f));
 
-        dialogPair.first.show();
+        customDialog.show();
     }
 
     private static final class Editor {
@@ -167,13 +195,21 @@ public final class NavigationBarTabsPreference extends Preference implements Set
         final int textColor;
         final LinearLayout content;
         final LinearLayout visibleContainer;
+        final TextView fullNote;
         final TextView removedHeading;
         final LinearLayout removedContainer;
+        final List<View> plusButtons = new ArrayList<>();
 
         @Nullable
         View draggingRow;
         float dragStartY;
         float pendingRawY;
+        @Nullable
+        String pendingFavorite = NavigationShortcuts.getFavoriteSubreddit();
+        @Nullable
+        String pendingCustomFeedPath = CustomFeedShortcut.getChosenPath();
+        @Nullable
+        String pendingCustomFeedName = CustomFeedShortcut.getChosenName();
 
         Editor(Context context, int textColor) {
             this.context = context;
@@ -189,6 +225,13 @@ public final class NavigationBarTabsPreference extends Preference implements Set
             visibleContainer.setClipChildren(false);
             visibleContainer.setClipToPadding(false);
 
+            fullNote = new TextView(context);
+            fullNote.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
+            fullNote.setTextColor(textColor);
+            fullNote.setAlpha(0.7f);
+            fullNote.setPadding(Dim.dp4, Dim.dp8, Dim.dp4, Dim.dp4);
+            fullNote.setVisibility(View.GONE);
+
             removedHeading = new TextView(context);
             removedHeading.setText(str("morphe_navigation_bar_tabs_removed"));
             removedHeading.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
@@ -201,13 +244,90 @@ public final class NavigationBarTabsPreference extends Preference implements Set
             removedContainer.setOrientation(LinearLayout.VERTICAL);
 
             content.addView(visibleContainer);
+            content.addView(fullNote);
             content.addView(removedHeading);
             content.addView(removedContainer);
         }
 
-        void updateRemovedHeading() {
+        private String getEditorTabLabel(String tabName) {
+            return getTabLabel(context, tabName, getOfferedLabelResId(offeredTabs, tabName),
+                    pendingFavorite, pendingCustomFeedName);
+        }
+
+        /**
+         * Asks for the subreddit or feed of a Favorite or Custom feed shortcut.
+         */
+        private void promptShortcutConfig(String tabName, Runnable onConfigured) {
+            if (NavigationShortcuts.FAVORITE_ID.equals(tabName)) {
+                showFavoriteDialog(onConfigured);
+            } else if (NavigationShortcuts.CUSTOM_FEED_ID.equals(tabName)) {
+                NavigationBarCustomFeedDialog.show(context, pendingCustomFeedPath, (path, name) -> {
+                    pendingCustomFeedPath = path;
+                    pendingCustomFeedName = name;
+                    onConfigured.run();
+                });
+            }
+        }
+
+        private void clearPendingShortcut(String tabName) {
+            if (NavigationShortcuts.FAVORITE_ID.equals(tabName)) {
+                pendingFavorite = null;
+            } else if (NavigationShortcuts.CUSTOM_FEED_ID.equals(tabName)) {
+                pendingCustomFeedPath = null;
+                pendingCustomFeedName = null;
+            }
+        }
+
+        private int currentMaxVisibleTabs() {
+            boolean searchInBar = false;
+            for (int i = 0, count = visibleContainer.getChildCount(); i < count; i++) {
+                if (HideNavigationButtonsPatch.TAB_SEARCH.equals(visibleContainer.getChildAt(i).getTag())) {
+                    searchInBar = true;
+                    break;
+                }
+            }
+            return HideNavigationButtonsPatch.getMaxVisibleTabs(searchInBar);
+        }
+
+        void updateEditorState() {
             removedHeading.setVisibility(
                     removedContainer.getChildCount() == 0 ? View.GONE : View.VISIBLE);
+
+            int max = currentMaxVisibleTabs();
+            boolean full = visibleContainer.getChildCount() >= max;
+            for (View plusButton : plusButtons) {
+                plusButton.setEnabled(!full);
+                plusButton.setClickable(!full);
+                plusButton.setAlpha(full ? DISABLED_ALPHA : 1.0f);
+            }
+            if (full) {
+                fullNote.setText(str("morphe_navigation_bar_tabs_full", max));
+                fullNote.setVisibility(View.VISIBLE);
+            } else {
+                fullNote.setVisibility(View.GONE);
+            }
+        }
+
+        @SuppressLint("ClickableViewAccessibility")
+        private void attachDragListeners(View target, LinearLayout row) {
+            target.setOnTouchListener((v, event) -> {
+                if (draggingRow == row) {
+                    return handleDragTouch(row, event);
+                }
+                int action = event.getActionMasked();
+                if (action == MotionEvent.ACTION_DOWN || action == MotionEvent.ACTION_MOVE) {
+                    pendingRawY = event.getRawY();
+                }
+                return false;
+            });
+            target.setOnLongClickListener(v -> {
+                if (visibleContainer.getChildCount() <= 1 || draggingRow != null) {
+                    return false;
+                }
+                startDrag(row, pendingRawY);
+                v.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS);
+                return true;
+            });
         }
 
         @SuppressLint("ClickableViewAccessibility")
@@ -234,40 +354,32 @@ public final class NavigationBarTabsPreference extends Preference implements Set
             }
 
             TextView label = createRowLabel(context,
-                    getTabLabel(context, tabName, offeredTabs.getOrDefault(tabName, 0)),
+                    getEditorTabLabel(tabName),
                     textColor, showHandle ? 0 : Dim.dp8);
+            if (NavigationShortcuts.isConfigurable(tabName)) {
+                label.setOnClickListener(v -> promptShortcutConfig(tabName, () ->
+                        label.setText(getEditorTabLabel(tabName))));
+            }
             row.addView(label, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1.0f));
 
-            if (!HideNavigationButtonsPatch.isUnremovable(tabName)) {
+            if (HideNavigationButtonsPatch.isRemovable(tabName)) {
                 View minusButton = createActionButton(
                         context, minusIconId, "−", textColor, str("morphe_settings_remove"));
                 minusButton.setOnClickListener(v -> {
+                    clearPendingShortcut(tabName);
                     visibleContainer.removeView(row);
                     addRemovedRow(tabName);
-                    updateRemovedHeading();
+                    updateEditorState();
                 });
                 row.addView(minusButton);
             }
 
             if (reorderSupported) {
-                row.setOnTouchListener((v, event) -> {
-                    if (draggingRow == row) {
-                        return handleDragTouch(row, event);
-                    }
-                    int action = event.getActionMasked();
-                    if (action == MotionEvent.ACTION_DOWN || action == MotionEvent.ACTION_MOVE) {
-                        pendingRawY = event.getRawY();
-                    }
-                    return false;
-                });
-                row.setOnLongClickListener(v -> {
-                    if (visibleContainer.getChildCount() <= 1 || draggingRow != null) {
-                        return false;
-                    }
-                    startDrag(row, pendingRawY);
-                    v.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS);
-                    return true;
-                });
+                attachDragListeners(row, row);
+                // The clickable label would otherwise take the long press of its row.
+                if (NavigationShortcuts.isConfigurable(tabName)) {
+                    attachDragListeners(label, row);
+                }
             }
 
             visibleContainer.addView(row);
@@ -277,21 +389,60 @@ public final class NavigationBarTabsPreference extends Preference implements Set
             LinearLayout row = createRowContainer(context, tabName);
 
             TextView label = createRowLabel(context,
-                    getTabLabel(context, tabName, offeredTabs.getOrDefault(tabName, 0)),
+                    getEditorTabLabel(tabName),
                     textColor, Dim.dp8);
             label.setAlpha(DISABLED_ALPHA);
             row.addView(label, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1.0f));
 
             View plusButton = createActionButton(
                     context, addIconId, "+", textColor, str("morphe_settings_add"));
-            plusButton.setOnClickListener(v -> {
+            plusButtons.add(plusButton);
+            Runnable addBack = () -> {
+                // The row may already be added back while the shortcut dialog was open.
+                if (row.getParent() != removedContainer
+                        || visibleContainer.getChildCount() >= currentMaxVisibleTabs()) {
+                    return;
+                }
+                plusButtons.remove(plusButton);
                 removedContainer.removeView(row);
                 addVisibleRow(tabName);
-                updateRemovedHeading();
+                updateEditorState();
+            };
+            plusButton.setOnClickListener(v -> {
+                if (NavigationShortcuts.isConfigurable(tabName)) {
+                    promptShortcutConfig(tabName, addBack);
+                } else {
+                    addBack.run();
+                }
             });
             row.addView(plusButton);
 
             removedContainer.addView(row);
+        }
+
+        private void showFavoriteDialog(Runnable onSaved) {
+            EditText input = CustomDialog.createEditText(context);
+            input.setSingleLine(true);
+            input.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI);
+            input.setHint(str("morphe_navigation_bar_shortcut_favorite_hint"));
+            if (pendingFavorite != null) {
+                input.setText(pendingFavorite);
+                input.setSelection(pendingFavorite.length());
+            }
+
+            new CustomDialog.Builder(context)
+                    .setTitle(str("morphe_navigation_bar_shortcut_favorite_editor"))
+                    .setEditText(input)
+                    .setOkButton(() -> {
+                        String raw = input.getText() != null ? input.getText().toString() : "";
+                        String normalized = NavigationShortcuts.normalizeSubreddit(raw);
+                        if (normalized != null) {
+                            pendingFavorite = normalized;
+                            onSaved.run();
+                        }
+                    })
+                    .setCancelButton()
+                    .show();
         }
 
         private void startDrag(View row, float rawY) {
@@ -310,7 +461,7 @@ public final class NavigationBarTabsPreference extends Preference implements Set
                 case MotionEvent.ACTION_MOVE -> {
                     float offset = event.getRawY() - dragStartY;
                     final int index = container.indexOfChild(row);
-                    // Move the neighbour instead of the dragged row so the active touch stream stays intact.
+                    // Move the neighbor instead of the dragged row so the active touch stream stays intact.
                     if (offset > 0 && index < container.getChildCount() - 1) {
                         View next = container.getChildAt(index + 1);
                         if (offset > next.getHeight() / 2f) {
@@ -337,6 +488,7 @@ public final class NavigationBarTabsPreference extends Preference implements Set
                     row.setAlpha(1f);
                     row.setElevation(0f);
                     draggingRow = null;
+                    updateEditorState();
                     return true;
                 }
                 default -> {
@@ -406,7 +558,20 @@ public final class NavigationBarTabsPreference extends Preference implements Set
         return tags;
     }
 
-    private static String getTabLabel(Context context, String tabName, int labelResId) {
+    /**
+     * @return The label resource of the offered tab, or 0 if it has none.
+     */
+    private static int getOfferedLabelResId(Map<String, Integer> offeredTabs, String tabName) {
+        Integer labelResId = offeredTabs.get(tabName);
+        return labelResId != null ? labelResId : 0;
+    }
+
+    private static String getTabLabel(Context context, String tabName, int labelResId,
+                                      @Nullable String favoriteSubreddit, @Nullable String customFeedName) {
+        String shortcutLabel = NavigationShortcuts.getEditorLabel(tabName, favoriteSubreddit, customFeedName);
+        if (shortcutLabel != null) {
+            return shortcutLabel;
+        }
         if (labelResId != 0) {
             return context.getString(labelResId);
         }

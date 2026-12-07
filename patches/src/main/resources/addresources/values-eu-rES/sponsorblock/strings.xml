@@ -14,9 +14,14 @@
         <string name="summary_key">"First 'item' text
 Second \"item\" text"</string>
 
+    Optional <setting key>_ai_hint strings are only read by the AI settings search and are never
+    shown in the app. Use them to describe what a setting does, or the problem it fixes, in
+    everyday words that are not already in the title or summary.
+
 -->
 <resources>
   <string name="morphe_sb_enabled_title">Gaitu SponsorBlock</string>
+  <string name="morphe_sb_enabled_ai_hint">Saltatu automatikoki patrozinadoreak, sarreraak, amaierak eta beste segmentuak</string>
   <string name="morphe_sb_enabled_summary">SponsorBlock YouTube bideoen zati gogaikarriak saltatzeko sistema kolektiboa da</string>
   <string name="morphe_sb_voting_button_title">Erakutsi bozkatzeko botoia</string>
   <string name="morphe_sb_voting_button_summary">Zatiak gora edo behera bozkatzeko botoi bat gehitzen du</string>
@@ -33,6 +38,13 @@ Second \"item\" text"</string>
   <string name="morphe_sb_toast_on_skip_duration_summary">Ezarri desegiteko jakinarazpena zenbat denboran ikusgai geratzen den</string>
   <string name="morphe_sb_video_length_without_segments_title">Erakutsi bideoaren luzera segmenturik gabe</string>
   <string name="morphe_sb_video_length_without_segments_summary">Kendu segmentu guztiak bilaketa-barran erakutsi den bideoaren guztizko iraupenetik</string>
+  <string name="morphe_sb_chapters_title">Erakutsi SponsorBlock kapituluak</string>
+  <string name="morphe_sb_chapters_entry_1">Inork</string>
+  <string name="morphe_sb_chapters_entry_2">Lehenengo kapituluak lehenetsi</string>
+  <string name="morphe_sb_chapters_entry_3">SponsorBlock kapituluak lehenetsi</string>
+  <string name="morphe_sb_chapters_entry_4">Lehenengo kapituluekin konbinatu</string>
+  <!-- Title of the list of chapters shown when the chapter title next to the video time is tapped. -->
+  <string name="morphe_sb_chapters_sheet_title">Kapituluak</string>
   <string name="morphe_sb_create_segment_category_title">Segmentu berriak sortzea</string>
   <string name="morphe_sb_create_new_segment_title">Erakutsi \'Segmentu berria sortu\' botoia</string>
   <string name="morphe_sb_create_new_segment_summary">Botoi bat gehitzen dio bideo-erreproduzigailuari SponsorBlock segmentu berriak bidaltzeko</string>
@@ -143,14 +155,17 @@ Jada existitzen da"</string>
   <string name="morphe_sb_vote_failed_timeout">Segmentuari bozka eman ezin zaio (APIak denbora gehiegi behar izan du)</string>
   <string name="morphe_sb_vote_failed_unknown_error">Segmentuari bozka eman ezin zaio (egoera: %1$s %2$s)</string>
   <string name="morphe_sb_vote_failed_forbidden">Segmentuari bozka egin ezin da: %s</string>
+  <string name="morphe_sb_vote_title">Bota segmentuen gainean</string>
   <string name="morphe_sb_vote_category">Kategoria alda</string>
   <string name="morphe_sb_vote_no_segments">Ez dago bozkatzeko segmenturik</string>
   <!-- A segment start and end time, such as "02:10 to 03:40". -->
   <string name="morphe_sb_vote_segment_time_to_from">%1$s-tik %2$s-ra</string>
   <!-- %s is the upvotes minus the downvotes of a segment, and can be negative. -->
-  <string name="morphe_sb_vote_segment_score">Puntuazioa: %s</string>
+  <string name="morphe_sb_vote_segment_votes">Botek %s</string>
   <!-- Shown after the score of a segment that can no longer be removed by downvotes. -->
   <string name="morphe_sb_vote_segment_locked">Blokatuta</string>
+  <!-- Title of a SponsorBlock chapter in the voting dialog. %s is the chapter name. -->
+  <string name="morphe_sb_vote_chapter_title">Kapitulua: %s</string>
   <string name="morphe_sb_new_segment_choose_category">Aukeratu segmentuaren kategoria</string>
   <string name="morphe_sb_new_segment_disabled_category">Kategoria desaktibatuta dago ezarpenetan. Gaitu kategoria bidaltzeko</string>
   <string name="morphe_sb_new_segment_title">SponsorBlock segmentu berria</string>

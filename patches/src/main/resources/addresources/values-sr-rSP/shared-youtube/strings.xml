@@ -1,6 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- Shared with YouTube and YT Music -->
 <!--
+    Copyright 2026 Morphe.
+    https://github.com/MorpheApp/morphe-patches
 
     Strings with new lines must be raw strings where they're wrapped in quotes and new lines are not encoded.
     Raw strings still require escaping embedded double quotes but escaping embedded single quotes is optional.
@@ -15,27 +17,25 @@
         <string name="summary_key">"First 'item' text
 Second \"item\" text"</string>
 
+    Optional <setting key>_ai_hint strings are only read by the AI settings search and are never
+    shown in the app. Use them to describe what a setting does, or the problem it fixes, in
+    everyday words that are not already in the title or summary.
+
 -->
 <resources>
   <!-- layout.theme.splashAnimationPatch -->
   <string name="morphe_splash_screen_style_title">Анимација покретања</string>
+  <string name="morphe_splash_screen_style_ai_hint">Анимирани логотип који се приказује док се апликација отвара при покретању</string>
   <string name="morphe_splash_screen_style_entry_1">Онемогућен</string>
   <string name="morphe_splash_screen_style_entry_2">Боја</string>
   <string name="morphe_splash_screen_style_entry_3">Morphe боја</string>
   <string name="morphe_splash_screen_style_entry_4">Монохромски</string>
   <string name="morphe_splash_screen_style_entry_5">Morphe монохром</string>
-  <!-- misc.settings.settingsPatch -->
-  <string name="morphe_settings_new_indicator_days_title">Истакни нова подешавања</string>
-  <string name="morphe_settings_new_indicator_days_summary">Број дана током којих се тачка приказује поред подешавања и опција додатих ажурирањем</string>
-  <string name="morphe_settings_new_indicator_days_off">Искључено</string>
-  <string name="morphe_settings_new_indicator_clear_title">Обележи све поставке као виђене</string>
-  <string name="morphe_settings_new_indicator_clear_summary">Уклони тачку са свих нових поставки и опција</string>
-  <string name="morphe_settings_new_indicator_clear_dialog_title">Обележити све поставке као виђене?</string>
-  <string name="morphe_settings_new_indicator_clear_dialog_message">Тачка је уклоњена са свих нових поставки и опција. Поставке додате будућим ажурирањима и даље ће бити истакнуте.</string>
   <!-- misc.initialization.initializationPatch -->
   <string name="morphe_restart_first_run">Поново покрените да бисте завршили постављање</string>
   <!-- layout.branding.baseCustomBrandingPatch -->
   <string name="morphe_custom_branding_name_title">Назив апликације</string>
+  <string name="morphe_custom_branding_name_ai_hint">Име које се приказује испод иконице апликације на лаунчеру</string>
   <!-- layout.theme.baseThemePatch -->
   <string name="morphe_theme_color_dark_title">Позадина тамне теме</string>
   <string name="morphe_theme_color_dark_entry_2">Чисто црна</string>
@@ -101,6 +101,7 @@ Second \"item\" text"</string>
 
 Да бисте променили иконицу свуда, поново примените патч и у њему промените опцију „Иконица апликације“."</string>
   <string name="morphe_custom_branding_notification_icon_title">Икона обавештења</string>
+  <string name="morphe_custom_branding_notification_icon_ai_hint">Мала иконица у статусној траци и обавештењима</string>
   <string name="morphe_custom_branding_notification_icon_entry_1">Усклади икона апликације</string>
   <string name="morphe_custom_branding_notification_icon_entry_3">Morphe плеј</string>
   <!-- misc.dns.checkWatchHistoryDomainNameResolutionPatch -->
@@ -112,6 +113,7 @@ Second \"item\" text"</string>
   <string name="morphe_spoof_video_streams_summary">"Решава проблеме са репродукцијом за већину корисника захтевајући компатибилан видео стрим
 
 Ако сте корисник YouTube Premium-а, ова поставка вам можда неће бити потребна."</string>
+  <string name="morphe_spoof_video_streams_ai_hint">Поправља видео записе који се не пуштају, који се стално учитавају или баферују, или приказују грешку при репродукцији или поруку \"садржај није доступан\"</string>
   <string name="morphe_spoof_video_streams_no_clients_toast">Није могуће преузети ниједан клијентски видео стрим</string>
   <!-- 'Default client' must use the same translation as morphe_spoof_video_streams_client_type_title -->
   <string name="morphe_spoof_video_streams_client_failing_dialog_title">Подразумевани клијент не ради</string>
@@ -139,6 +141,40 @@ Second \"item\" text"</string>
   <string name="morphe_spoof_video_streams_client_type_title">Подразумевани клијент</string>
   <string name="morphe_spoof_video_streams_player_js_quack_title">Користи QuackJS</string>
   <string name="morphe_spoof_video_streams_player_js_quack_summary">Користите QuackJS уместо yt-dlp-ejs (WebView) за деобфускацију</string>
+  <string name="morphe_spoof_video_streams_player_js_scriptlets_title">Скриптети JavaScript енџина</string>
+  <string name="morphe_spoof_video_streams_player_js_scriptlets_summary">"JavaScript код који се извршава у JavaScript енџину WebView-а (V8), пре учитавања JavaScript-а плејера
+
+Енџин деобфускује само видео стримове клијената који то захтевају"</string>
+  <!-- Translate only the lines that start with //, the other lines are code. -->
+  <string name="morphe_spoof_video_streams_player_js_scriptlets_failed">Скриптети JavaScript енџина нису успели: %s</string>
+  <string name="morphe_spoof_video_streams_website_scriptlets_title">Скриплетови веб страница</string>
+  <string name="morphe_spoof_video_streams_website_scriptlets_summary">"JavaScript код који се извршава на веб страници коју Web и Mobile Web клијенти отварају како би добили стриминг сесију, када страница почне да се учитава
+
+Грешка може зауставити видео стримове ових клијената"</string>
+  <!-- Translate only the lines that start with //, the other lines are code. -->
+  <string name="morphe_spoof_video_streams_website_scriptlets_hint">"// Извршава се једном на свакој страници, када страница почне да се учитава, пре плејера на страници
+// Грешка се приказује у тост нотификацији. Рестартујте апликацију након измене
+
+// Set a value before the player of the page reads it
+Object.defineProperty(window, 'exampleFlag', { value: false });
+
+// Wrap a function of the page, such as its network requests
+const pageFetch = window.fetch;
+window.fetch = function (input, init) {
+  return pageFetch.apply(this, arguments);
+};
+
+// Change the data the page reads
+const parse = JSON.parse;
+JSON.parse = function (text, reviver) {
+  return parse.apply(this, arguments);
+};
+
+// Run code once the page is loaded. console.error is shown in the debug log
+document.addEventListener('DOMContentLoaded', () =&gt; {
+  console.error(document.title);
+});"</string>
+  <string name="morphe_spoof_video_streams_website_scriptlets_failed">Скриплетови веб странице нису успели: %s</string>
   <!-- Ensure this translation matches the translation of morphe_spoof_video_streams_no_clients_suggest_vr_toast -->
   <string name="morphe_spoof_video_streams_sign_in_android_vr_about_title">Пријављивање за \"Android VR\"</string>
   <string name="morphe_spoof_video_streams_sign_in_android_vr_about_summary">За \'Android VR\' је потребно посебно пријављивање. Додирните овде да наставите</string>
@@ -205,6 +241,7 @@ Second \"item\" text"</string>
   <string name="morphe_disable_notification_media_seekbar_title">Онемогући траку за премотавање</string>
   <string name="morphe_disable_notification_media_seekbar_summary">Спречава превлачење траке за премотавање на закључаном екрану и панелу обавештења</string>
   <string name="morphe_seek_notification_media_prev_next_title">Претражите са дугмадима Претходно и Следеће</string>
+  <string name="morphe_seek_notification_media_prev_next_ai_hint">Подесите дугмад на обавештењима и закључаном екрану тако да премотавају уназад и напред уместо да мењају траке</string>
   <string name="morphe_seek_notification_media_prev_next_summary">Мења контроле за медијску обавештења, закључани екран и слушалице да претражује уместо мењања видео записа</string>
   <string name="morphe_seek_notification_media_rewind_length_title">Дужина враћања</string>
   <string name="morphe_seek_notification_media_rewind_length_summary">Секунди за враћање са дугметом Претходно</string>
@@ -227,6 +264,7 @@ Second \"item\" text"</string>
   <string name="morphe_force_original_audio_summary">Увек пушта оригиналну аудио нумеру видеа уместо синхронизоване верзије.</string>
   <!-- misc.audio.silence.skipSilencePatch -->
   <string name="morphe_skip_silence_title">Прескочи тишину</string>
+  <string name="morphe_skip_silence_ai_hint">Прескочи тихе делове без звука</string>
   <string name="morphe_skip_silence_summary">Аутоматски прескаче тихе паузе у аудио запису видеа</string>
   <string name="morphe_skip_silence_minimum_pause_title">Минимална дужина паузе</string>
   <string name="morphe_skip_silence_minimum_pause_summary">Скраћују се само паузе које су најмање ове дужине. Ступа на снагу када почне следећи видео</string>
@@ -284,6 +322,7 @@ Second \"item\" text"</string>
   <string name="morphe_replace_links_with_shortener_summary">Форсира видео записе да користе скраћени URL формат \'youtu.be\'</string>
   <!-- video.quality.rememberVideoQualityPatch -->
   <string name="morphe_remember_video_quality_last_selected_title">Запамти квалитет видеа</string>
+  <string name="morphe_remember_video_quality_last_selected_ai_hint">Задржите резолуцију коју сте изабрали уместо да је апликација мења</string>
   <string name="morphe_remember_video_quality_last_selected_summary">Примењује ваш ручни избор квалитета на све будуће видео снимке</string>
   <string name="morphe_remember_video_quality_last_selected_toast_title">Обавештења о промени квалитета</string>
   <string name="morphe_remember_video_quality_last_selected_toast_summary">Приказује обавештење када се сачува нови подразумевани квалитет</string>
@@ -338,6 +377,7 @@ Second \"item\" text"</string>
   <string name="morphe_external_potoken_provider_expired_dialog_turn_on">Укључи</string>
   <!-- misc.spoof.appversion.spoofAppVersionPatch -->
   <string name="morphe_spoof_app_version_title">Лажирана верзија апликације</string>
+  <string name="morphe_spoof_app_version_ai_hint">Вратите старији изглед и распоред апликације</string>
   <string name="morphe_spoof_app_version_summary">Превари сервер да мисли да користите старију верзију апликације како би се вратиле застареле функције корисничког интерфејса</string>
   <string name="morphe_spoof_app_version_user_dialog_message">"Верзија апликације ће бити лажирана на старију верзију.
 
@@ -411,6 +451,24 @@ ID видео снимка који гледате шаље се Return YouTube 
   <string name="morphe_navigation_bar_screen_summary">Изаберите која ће дугмад бити приказана у доњој导航навигационој траци</string>
   <string name="morphe_toolbar_screen_title">Трака са алаткама</string>
   <string name="morphe_toolbar_screen_summary">Изаберите које компоненте се приказују у алткој траци</string>
+  <!-- misc.settings.settingsPatch -->
+  <string name="morphe_settings_group_content_title">Садржај</string>
+  <string name="morphe_settings_group_playback_title">Репродукција</string>
+  <string name="morphe_settings_group_integrations_title">Интеграције</string>
+  <string name="morphe_settings_group_app_title">Апликација</string>
+  <string name="morphe_comments_screen_title">Коментари</string>
+  <string name="morphe_feed_screen_title">Фид</string>
+  <string name="morphe_player_screen_title">Плејер</string>
+  <string name="morphe_video_screen_title">Видео</string>
+  <string name="morphe_general_title">Опште</string>
+  <string name="morphe_navigation_screen_title">Навигација</string>
+  <string name="morphe_privacy_screen_title">Приватност &amp; линкови</string>
+  <string name="morphe_morphe_settings_screen_title">Подешавања &amp; резервна копија</string>
+  <string name="morphe_settings_search_bar_title">Прикажи траку за претрагу у подешавањима</string>
+  <string name="morphe_settings_search_bar_summary">Екран подешавања приказује траку за претрагу са дугмадима Језик и О о апликацији, уместо назива подешавања и дугмета за претрагу</string>
+  <string name="morphe_video_quality_category_title">Квалитет</string>
+  <string name="morphe_video_audio_category_title">Аудио</string>
+  <string name="morphe_video_picture_category_title">Слика</string>
   <!-- Shared strings -->
   <string name="morphe_duration_1s">1 sekunda</string>
   <string name="morphe_duration_2s">2 sekunde</string>
@@ -430,14 +488,10 @@ ID видео снимка који гледате шаље се Return YouTube 
   <string name="morphe_change_start_page_entry_search">Претрага</string>
   <string name="morphe_change_start_page_entry_subscriptions">Праћења</string>
   <string name="morphe_change_start_page_title">Почетна страница</string>
+  <string name="morphe_change_start_page_ai_hint">Који се таб или страница отвара при покретању апликације, као што су Претплате, Истражи или Библиотека</string>
   <string name="morphe_action_buttons_screen_title">Дугмад радњи</string>
-  <string name="morphe_comments_screen_title">Коментари</string>
-  <string name="morphe_feed_screen_title">Фид</string>
   <string name="morphe_flyout_menu_screen_title">Падајући мени</string>
-  <string name="morphe_general_title">Опште</string>
   <string name="morphe_miniplayer_screen_title">Мини-плејер</string>
-  <string name="morphe_player_screen_title">Плејер</string>
-  <string name="morphe_video_screen_title">Видео</string>
   <string name="morphe_appearance_title">Изглед</string>
   <string name="morphe_cancel">Откажи</string>
   <string name="morphe_comments_screen_summary">Изаберите које компоненте ће се појавити у одељку за коментаре</string>
@@ -447,6 +501,7 @@ ID видео снимка који гледате шаље се Return YouTube 
   <string name="morphe_download_force_4k_title">Форсирај доступност 4K преузимања</string>
   <string name="morphe_glass_opacity_title">Непрозирност стакла</string>
   <string name="morphe_header_logo_title">Логотип у заглављу</string>
+  <string name="morphe_header_logo_ai_hint">Логотип у горњем левом углу почетног екрана</string>
   <string name="morphe_hide_action_bar_title">Сакриј акцијску траку</string>
   <string name="morphe_hide_cast_button_title">Сакриј дугме „Пребацуј”</string>
   <string name="morphe_hide_comments_button_title">Сакриј дугме „Коментари”</string>

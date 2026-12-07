@@ -18,7 +18,12 @@ internal object Constants {
         ),
         targets = listOf(
             AppTarget(
-                version = "21.47.483",
+                version = "21.49.124",
+                minSdk = 29,
+                isExperimental = true
+            ),
+            AppTarget(
+                version = "21.47.484",
                 minSdk = 29,
                 isExperimental = true
             ),
@@ -28,9 +33,8 @@ internal object Constants {
                 isExperimental = true
             ),
             AppTarget(
-                version = "21.45.90",
-                minSdk = 29,
-                isExperimental = true
+                version = "21.35.448",
+                minSdk = 29
             ),
             AppTarget(
                 version = "21.30.216",
@@ -42,10 +46,6 @@ internal object Constants {
             ),
             AppTarget(
                 version = "21.23.492", // Last version for Android 9.0
-                minSdk = 28
-            ),
-            AppTarget(
-                version = "20.51.39",
                 minSdk = 28
             ),
             AppTarget(

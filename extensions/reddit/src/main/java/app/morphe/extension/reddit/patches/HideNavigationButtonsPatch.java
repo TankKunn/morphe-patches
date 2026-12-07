@@ -15,7 +15,6 @@ import java.util.Collection;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
-import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -52,6 +51,13 @@ public final class HideNavigationButtonsPatch {
     public interface NavigationScreenInterface {
         // Methods are added during patching.
         void patch_openTab(Object tabModel, Object params);
+
+        @Nullable
+        Object patch_createProfileScreen(String destination);
+
+        boolean patch_pushScreen(Object screen);
+
+        void patch_longClickProfileTab(Object tabModel);
     }
 
     /**
@@ -70,16 +76,49 @@ public final class HideNavigationButtonsPatch {
         Object patch_newSearchTab();
     }
 
+    /**
+     * Interface to draw a shortcut icon, added to the Reddit icon model class.
+     */
+    public interface ShortcutIconInterface {
+        // Methods are added during patching.
+        void patch_drawIcon(Object composer);
+    }
+
+    /**
+     * Interface to create shortcut tab UI models, added to the modern tab UI model class.
+     */
+    public interface ShortcutTabFactoryInterface {
+        // Methods are added during patching.
+        Object patch_newShortcutTab(int labelResId, int composableKey, Object iconContent);
+
+        /**
+         * @return Reddit icons mapped by their name.
+         */
+        Map<?, ?> patch_getIconRegistry();
+    }
+
     public static final String TAB_HOME = "Home";
     public static final String TAB_POST = "Post";
     public static final String TAB_PROFILE = "Profile";
     public static final String TAB_SEARCH = "Search";
 
     /**
+     * Names of UserProfileDestination constants, the tab a profile screen opens at.
+     */
+    static final String PROFILE_DESTINATION_POSTS = "POSTS";
+    static final String PROFILE_DESTINATION_SAVED = "SAVED";
+
+    /**
      * Prefix of a tab name in the setting that marks the tab as removed.
      */
     private static final String REMOVED_PREFIX = "-";
     private static final String SEPARATOR = ",";
+
+    private static final int MAX_VISIBLE_TABS = 6;
+    /**
+     * The glass Search button takes the place of one navigation bar button.
+     */
+    private static final int MAX_VISIBLE_TABS_WITH_SEARCH_BUTTON = MAX_VISIBLE_TABS - 1;
 
     private static final Map<String, NavigationButtonLegacy> labelToButtonLegacy = new HashMap<>();
     private static final Map<String, Integer> offeredTabs = new LinkedHashMap<>();
@@ -131,6 +170,16 @@ public final class HideNavigationButtonsPatch {
     }
 
     /**
+     * @param searchTabInBar If the Search tab is in the navigation bar, which hides the glass Search button.
+     * @return The maximum number of navigation bar buttons.
+     */
+    public static int getMaxVisibleTabs(boolean searchTabInBar) {
+        return GlassNavigationBarPatch.isSearchButtonEnabled() && !searchTabInBar
+                ? MAX_VISIBLE_TABS_WITH_SEARCH_BUTTON
+                : MAX_VISIBLE_TABS;
+    }
+
+    /**
      * Injection point.
      *
      * @param tabModel Tab UI model of the tapped navigation bar tab.
@@ -138,6 +187,13 @@ public final class HideNavigationButtonsPatch {
      */
     public static boolean onTabClick(@Nullable Object tabModel) {
         try {
+            if (NavigationShortcuts.onClick(tabModel)) {
+                return true;
+            }
+            // The Create button opens the post composer on top of the shown page.
+            if (!TAB_POST.equals(getTabName(tabModel))) {
+                NavigationShortcutHighlight.leavePage();
+            }
             if (tabModel != null && tabModel == searchTabModel) {
                 GlassNavigationBarSearchButton.openSearch();
                 return true;
@@ -153,11 +209,11 @@ public final class HideNavigationButtonsPatch {
         return reorderSupported;
     }
 
-    public static boolean isUnremovable(String name) {
+    public static boolean isRemovable(String name) {
         if (TAB_PROFILE.equals(name)) {
-            return !NavigationProfileButtonPatch.isPatchIncluded();
+            return NavigationProfileButtonPatch.isPatchIncluded();
         }
-        return TAB_HOME.equals(name);
+        return !TAB_HOME.equals(name);
     }
 
     @Nullable
@@ -171,13 +227,58 @@ public final class HideNavigationButtonsPatch {
                 && navigationParams != null;
     }
 
-    public static void openProfileTab() {
+    private static void openProfileTab() {
         Object screen = navigationScreenRef.get();
         Object model = profileTabModel;
         Object params = navigationParams;
         if (screen instanceof NavigationScreenInterface navigationScreen && model != null && params != null) {
             navigationScreen.patch_openTab(model, params);
         }
+    }
+
+    /**
+     * Does what long pressing the Profile tab does, which opens the account switcher.
+     */
+    static void longClickProfileTab() {
+        Object screen = navigationScreenRef.get();
+        Object model = profileTabModel;
+        if (screen instanceof NavigationScreenInterface navigationScreen && model != null) {
+            navigationScreen.patch_longClickProfileTab(model);
+        }
+    }
+
+    /**
+     * Opens the profile of the signed-in user over the current tab, or the Profile tab if that is not possible.
+     */
+    public static void openProfileScreen() {
+        openProfileScreen(PROFILE_DESTINATION_POSTS);
+    }
+
+    /**
+     * Opens the profile of the signed-in user over the current tab, or the Profile tab if that is not possible.
+     *
+     * @param destination Profile tab the screen opens at, one of the PROFILE_DESTINATION constants.
+     * @return If the profile screen was opened, and not the Profile tab.
+     */
+    static boolean openProfileScreen(String destination) {
+        try {
+            Object screen = navigationScreenRef.get();
+            if (screen instanceof NavigationScreenInterface navigationScreen) {
+                Object profileScreen = navigationScreen.patch_createProfileScreen(destination);
+                if (profileScreen != null) {
+                    if (PostSidePanelPatch.isPatchIncluded()) {
+                        PostSidePanelPatch.setOpenedFromProfileButton(profileScreen);
+                    }
+                    if (navigationScreen.patch_pushScreen(profileScreen)) {
+                        return true;
+                    }
+                }
+            }
+        } catch (Exception ex) {
+            Logger.printException(() -> "openProfileScreen failure", ex);
+        }
+        openProfileTab();
+        return false;
     }
 
     /**
@@ -208,7 +309,7 @@ public final class HideNavigationButtonsPatch {
             boolean removed = token.startsWith(REMOVED_PREFIX);
             String name = removed ? token.substring(REMOVED_PREFIX.length()).trim() : token;
             if (!name.isEmpty() && !tabs.containsKey(name)) {
-                tabs.put(name, removed && !isUnremovable(name));
+                tabs.put(name, removed && isRemovable(name));
             }
         }
         return tabs;
@@ -265,7 +366,7 @@ public final class HideNavigationButtonsPatch {
             extra = new HashSet<>(extraTabs);
         }
 
-        // Tabs the setting doesn't mention keep their app position relative to their neighbours.
+        // Tabs the setting doesn't mention keep their app position relative to their neighbors.
         List<String> appList = new ArrayList<>(appOrder);
         for (int i = 0, size = appList.size(); i < size; i++) {
             String tab = appList.get(i);
@@ -369,6 +470,16 @@ public final class HideNavigationButtonsPatch {
                 added.add(TAB_SEARCH);
             }
 
+            // Any tab UI model can create the shortcut tab models.
+            if (models.length > 0) {
+                for (Object shortcutModel : NavigationShortcuts.getModels(models[0])) {
+                    String name = getTabName(shortcutModel);
+                    if (!listed.contains(name) && added.add(name)) {
+                        result.add(shortcutModel);
+                    }
+                }
+            }
+
             synchronized (extraTabs) {
                 extraTabs.clear();
                 extraTabs.addAll(added);
@@ -394,6 +505,10 @@ public final class HideNavigationButtonsPatch {
         // The Search tab model uses the MyCommunities tab, which the app never shows.
         if (item != null && item == searchTabModel) {
             return TAB_SEARCH;
+        }
+        String shortcutId = NavigationShortcuts.getName(item);
+        if (shortcutId != null) {
+            return shortcutId;
         }
         if (item instanceof NavigationTabInterface tabItem) {
             Enum<?> tabEnum = tabItem.patch_getTab();
@@ -464,6 +579,16 @@ public final class HideNavigationButtonsPatch {
             List<String> visibleNames = new ArrayList<>(seenOffered.size());
             computeTabLists(seenOffered.keySet(), visibleNames, new ArrayList<>());
 
+            // A saved list can have more buttons than the bar holds. Home is always kept.
+            int maxVisible = Math.max(1, getMaxVisibleTabs(visibleNames.contains(TAB_SEARCH)) - unmappedItems.size());
+            if (visibleNames.size() > maxVisible) {
+                boolean hasHome = visibleNames.contains(TAB_HOME);
+                visibleNames = new ArrayList<>(visibleNames.subList(0, maxVisible));
+                if (hasHome && !visibleNames.contains(TAB_HOME)) {
+                    visibleNames.set(maxVisible - 1, TAB_HOME);
+                }
+            }
+
             List<Object> result = new ArrayList<>(visibleNames.size() + unmappedItems.size());
             for (String name : visibleNames) {
                 Object item = itemsByName.get(name);
@@ -472,6 +597,7 @@ public final class HideNavigationButtonsPatch {
                 }
             }
             result.addAll(unmappedItems);
+            NavigationShortcutHighlight.setShortcutsInBar(NavigationShortcuts.hasSelectableShortcut(visibleNames));
             return result;
         } catch (Exception ex) {
             Logger.printException(() -> "editNavigationTabs failure", ex);

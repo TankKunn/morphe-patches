@@ -14,9 +14,14 @@
         <string name="summary_key">"First 'item' text
 Second \"item\" text"</string>
 
+    Optional <setting key>_ai_hint strings are only read by the AI settings search and are never
+    shown in the app. Use them to describe what a setting does, or the problem it fixes, in
+    everyday words that are not already in the title or summary.
+
 -->
 <resources>
   <string name="morphe_sb_enabled_title">SponsorBlock bekapcsolása</string>
+  <string name="morphe_sb_enabled_ai_hint">Szponzorok, bevezetők, záradékok és egyéb szegmensek automatikus átugrása</string>
   <string name="morphe_sb_enabled_summary">A SponsorBlock egy közösségi finanszírozású rendszer, amellyel kihagyhatod a YouTube videók idegesítő részeit</string>
   <string name="morphe_sb_voting_button_title">Szavazás gomb megjelenítése</string>
   <string name="morphe_sb_voting_button_summary">Szavazógombok hozzáadása szegmensek értékeléséhez (fel- vagy le)</string>
@@ -33,6 +38,13 @@ Second \"item\" text"</string>
   <string name="morphe_sb_toast_on_skip_duration_summary">Beállítja, meddig maradjon látható a visszavonási értesítés</string>
   <string name="morphe_sb_video_length_without_segments_title">A videó hosszának megjelenítése szegmensek nélkül</string>
   <string name="morphe_sb_video_length_without_segments_summary">A folyamatsávon látható teljes videóidőből kivonja az összes szegmens idejét</string>
+  <string name="morphe_sb_chapters_title">SponsorBlock fejezetek megjelenítése</string>
+  <string name="morphe_sb_chapters_entry_1">Sohasem</string>
+  <string name="morphe_sb_chapters_entry_2">Eredeti fejezetek előnyben</string>
+  <string name="morphe_sb_chapters_entry_3">SponsorBlock fejezetek előnyben</string>
+  <string name="morphe_sb_chapters_entry_4">Összevonás az eredeti fejezetekkel</string>
+  <!-- Title of the list of chapters shown when the chapter title next to the video time is tapped. -->
+  <string name="morphe_sb_chapters_sheet_title">Fejezetek</string>
   <string name="morphe_sb_create_segment_category_title">Új szegmensek létrehozása</string>
   <string name="morphe_sb_create_new_segment_title">Új szegmens létrehozása gomb megjelenítése</string>
   <string name="morphe_sb_create_new_segment_summary">Gomb hozzáadása a videólejátszóhoz, amely lehetővé teszi új SponsorBlock szegmensek beküldését</string>
@@ -143,14 +155,17 @@ Már létezik"</string>
   <string name="morphe_sb_vote_failed_timeout">Nem lehet szavazni a szegmensre (API időtúllépés)</string>
   <string name="morphe_sb_vote_failed_unknown_error">Nem lehet szavazni a szegmensre (állapot: %1$s %2$s)</string>
   <string name="morphe_sb_vote_failed_forbidden">Nem lehet szavazni a szegmensre: %s</string>
+  <string name="morphe_sb_vote_title">Szavazás a szegmensekre</string>
   <string name="morphe_sb_vote_category">Kategória megváltoztatása</string>
   <string name="morphe_sb_vote_no_segments">Nincsenek szakaszok, amikre szavazni lehet</string>
   <!-- A segment start and end time, such as "02:10 to 03:40". -->
   <string name="morphe_sb_vote_segment_time_to_from">%1$s – %2$s</string>
   <!-- %s is the upvotes minus the downvotes of a segment, and can be negative. -->
-  <string name="morphe_sb_vote_segment_score">Pontszám: %s</string>
+  <string name="morphe_sb_vote_segment_votes">Szavazatok: %s</string>
   <!-- Shown after the score of a segment that can no longer be removed by downvotes. -->
   <string name="morphe_sb_vote_segment_locked">Zárva</string>
+  <!-- Title of a SponsorBlock chapter in the voting dialog. %s is the chapter name. -->
+  <string name="morphe_sb_vote_chapter_title">Fejezet: %s</string>
   <string name="morphe_sb_new_segment_choose_category">Válassza ki a szakasz kategóriáját</string>
   <string name="morphe_sb_new_segment_disabled_category">A kategória letiltva a beállításokban. Engedélyezze a beküldéshez</string>
   <string name="morphe_sb_new_segment_title">Új SponsorBlock szakasz</string>

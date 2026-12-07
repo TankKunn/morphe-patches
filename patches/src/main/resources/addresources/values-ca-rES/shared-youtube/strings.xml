@@ -1,6 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- Shared with YouTube and YT Music -->
 <!--
+    Copyright 2026 Morphe.
+    https://github.com/MorpheApp/morphe-patches
 
     Strings with new lines must be raw strings where they're wrapped in quotes and new lines are not encoded.
     Raw strings still require escaping embedded double quotes but escaping embedded single quotes is optional.
@@ -15,27 +17,25 @@
         <string name="summary_key">"First 'item' text
 Second \"item\" text"</string>
 
+    Optional <setting key>_ai_hint strings are only read by the AI settings search and are never
+    shown in the app. Use them to describe what a setting does, or the problem it fixes, in
+    everyday words that are not already in the title or summary.
+
 -->
 <resources>
   <!-- layout.theme.splashAnimationPatch -->
   <string name="morphe_splash_screen_style_title">Animació d\'inici</string>
+  <string name="morphe_splash_screen_style_ai_hint">El logotip animat que es mostra mentre l\'aplicació s\'obre en l\'inici</string>
   <string name="morphe_splash_screen_style_entry_1">Desactivada</string>
   <string name="morphe_splash_screen_style_entry_2">Color</string>
   <string name="morphe_splash_screen_style_entry_3">Morphe Color</string>
   <string name="morphe_splash_screen_style_entry_4">Monocrom</string>
   <string name="morphe_splash_screen_style_entry_5">Morphe Monocrom</string>
-  <!-- misc.settings.settingsPatch -->
-  <string name="morphe_settings_new_indicator_days_title">Destacar els nous ajustos</string>
-  <string name="morphe_settings_new_indicator_days_summary">Nombre de dies que es mostra un punt al costat dels ajustos i opcions afegits per una actualització</string>
-  <string name="morphe_settings_new_indicator_days_off">Desactivat</string>
-  <string name="morphe_settings_new_indicator_clear_title">Marcar tots els ajustos com a vistos</string>
-  <string name="morphe_settings_new_indicator_clear_summary">Elimina el punt de tots els ajustos i opcions nous</string>
-  <string name="morphe_settings_new_indicator_clear_dialog_title">Marcar tots els ajustos com a vistos?</string>
-  <string name="morphe_settings_new_indicator_clear_dialog_message">El punt s\'elimina de tots els ajustos i opcions nous. Els ajustos afegits en futures actualitzacions es seguiran resaltant.</string>
   <!-- misc.initialization.initializationPatch -->
   <string name="morphe_restart_first_run">Reinicia per acabar la configuració</string>
   <!-- layout.branding.baseCustomBrandingPatch -->
   <string name="morphe_custom_branding_name_title">Nom de l\'aplicació</string>
+  <string name="morphe_custom_branding_name_ai_hint">El nom que es mostra sota la icona de l\'aplicació al llançador</string>
   <!-- layout.theme.baseThemePatch -->
   <string name="morphe_theme_color_dark_title">Fons del tema fosc</string>
   <string name="morphe_theme_color_dark_entry_2">Negre pur</string>
@@ -101,6 +101,7 @@ Aquest ajust no canviarà la icona en cap d'aquestes ubicacions:
 
 Per canviar la icona a tot arreu, aplica el patch novament i canvia l'opció de patch 'Icona de l'app'"</string>
   <string name="morphe_custom_branding_notification_icon_title">Icona de notificació</string>
+  <string name="morphe_custom_branding_notification_icon_ai_hint">La icona petita a la barra d\'estat i les notificacions</string>
   <string name="morphe_custom_branding_notification_icon_entry_1">Igual que la icona de l\'app</string>
   <string name="morphe_custom_branding_notification_icon_entry_3">Morphe play</string>
   <!-- misc.dns.checkWatchHistoryDomainNameResolutionPatch -->
@@ -112,6 +113,7 @@ Per canviar la icona a tot arreu, aplica el patch novament i canvia l'opció de 
   <string name="morphe_spoof_video_streams_summary">"Corregeix problemes de reproducció per a la majoria d'usuaris sol·licitant un flux de vídeo compatible
 
 Si sou un usuari de YouTube Premium, potser aquest ajust no sigui necessari"</string>
+  <string name="morphe_spoof_video_streams_ai_hint">Soluciona els vídeos que no es reproduئين, que es queden carregant o amb buffering, o que mostren un error de reproducció o que el \"contenit no està disponible\"</string>
   <string name="morphe_spoof_video_streams_no_clients_toast">No s\'ha pogut recuperar cap flux de client</string>
   <!-- 'Default client' must use the same translation as morphe_spoof_video_streams_client_type_title -->
   <string name="morphe_spoof_video_streams_client_failing_dialog_title">El client per defecte no funciona</string>
@@ -139,6 +141,40 @@ Toqueu OK per obrir Android System WebView."</string>
   <string name="morphe_spoof_video_streams_client_type_title">Client per defecte</string>
   <string name="morphe_spoof_video_streams_player_js_quack_title">Utilitzar QuackJS</string>
   <string name="morphe_spoof_video_streams_player_js_quack_summary">Utilitzar QuackJS en lloc de yt-dlp-ejs (WebView) per a la desofuscació</string>
+  <string name="morphe_spoof_video_streams_player_js_scriptlets_title">Scriptlets del motor de JavaScript</string>
+  <string name="morphe_spoof_video_streams_player_js_scriptlets_summary">"Codis de JavaScript executats al motor de JavaScript de WebView (V8), abans que es carregui el JavaScript del reproductor
+
+El motor només desofusca els fluxos de vídeo dels clients que ho requereixen"</string>
+  <!-- Translate only the lines that start with //, the other lines are code. -->
+  <string name="morphe_spoof_video_streams_player_js_scriptlets_failed">Error en els scriptlets del motor de JavaScript: %s</string>
+  <string name="morphe_spoof_video_streams_website_scriptlets_title">Scriptlets de la pàgina del lloc web</string>
+  <string name="morphe_spoof_video_streams_website_scriptlets_summary">"Codi JavaScript executat a la pàgina del lloc web que els clients Web i Mobile Web obrin per obtenir la sessió de streaming, quan la pàgina comença a carregar
+
+Un error pot aturar els fluxos de vídeo d'aquests clients"</string>
+  <!-- Translate only the lines that start with //, the other lines are code. -->
+  <string name="morphe_spoof_video_streams_website_scriptlets_hint">"// S'executa una vegada a cada pàgina, quan la pàgina comença a carregar, abans del reproductor de la pàgina
+// Es mostra un error en una notificació. Reinicia l'app després d'un canvi
+
+// Set a value before the player of the page reads it
+Object.defineProperty(window, 'exampleFlag', { value: false });
+
+// Wrap a function of the page, such as its network requests
+const pageFetch = window.fetch;
+window.fetch = function (input, init) {
+  return pageFetch.apply(this, arguments);
+};
+
+// Change the data the page reads
+const parse = JSON.parse;
+JSON.parse = function (text, reviver) {
+  return parse.apply(this, arguments);
+};
+
+// Run code once the page is loaded. console.error is shown in the debug log
+document.addEventListener('DOMContentLoaded', () =&gt; {
+  console.error(document.title);
+});"</string>
+  <string name="morphe_spoof_video_streams_website_scriptlets_failed">Error en els scriptlets de la pàgina del lloc web: %s</string>
   <!-- Ensure this translation matches the translation of morphe_spoof_video_streams_no_clients_suggest_vr_toast -->
   <string name="morphe_spoof_video_streams_sign_in_android_vr_about_title">Inici de sessió d\'\"Android VR\"</string>
   <string name="morphe_spoof_video_streams_sign_in_android_vr_about_summary">\"Android VR\" requereix un inici de sessió separat. Toqueu aquí per continuar</string>
@@ -205,6 +241,7 @@ Per iniciar la sessió, premeu continuar a continuació"</string>
   <string name="morphe_disable_notification_media_seekbar_title">Desactivar la barra de cerca</string>
   <string name="morphe_disable_notification_media_seekbar_summary">Impedeix d\'arrossegar la barra de cerca a la pantalla de bloqueig i al panell de notificacions</string>
   <string name="morphe_seek_notification_media_prev_next_title">Desplaçar amb els botons Anterior &amp; Següent</string>
+  <string name="morphe_seek_notification_media_prev_next_ai_hint">Fes que els botons de la notificació i de la pantalla de bloqueig avancin i retrocedeixin en lloc de canviar de pista</string>
   <string name="morphe_seek_notification_media_prev_next_summary">Canvia els controls de la notificació de mitjans, la pantalla de bloqueig i els auriculars per desplaçar-se en lloc de canviar de vídeo</string>
   <string name="morphe_seek_notification_media_rewind_length_title">Longitud del retrocés</string>
   <string name="morphe_seek_notification_media_rewind_length_summary">Segons per retrocedir amb el botó Anterior</string>
@@ -227,6 +264,7 @@ Per iniciar la sessió, premeu continuar a continuació"</string>
   <string name="morphe_force_original_audio_summary">Sempre reprodueix la pista d\'àudio original del vídeo en lloc d\'una versió doblada</string>
   <!-- misc.audio.silence.skipSilencePatch -->
   <string name="morphe_skip_silence_title">Omitir el silenci</string>
+  <string name="morphe_skip_silence_ai_hint">Salta les parts silencioses sense so</string>
   <string name="morphe_skip_silence_summary">Omet automàticament les pauses silencioses en l\'àudio del vídeo</string>
   <string name="morphe_skip_silence_minimum_pause_title">Longitud mínima de la pausa</string>
   <string name="morphe_skip_silence_minimum_pause_summary">Només s\'acurtiran les pauses que siguin almenys d\'aquesta durada. Tindrà efecte quan comenci el següent vídeo</string>
@@ -284,6 +322,7 @@ Demana a la IA un codi més curt o pega el codi per parts."</string>
   <string name="morphe_replace_links_with_shortener_summary">Força els vídeos a utilitzar el format d\'URL curt \"youtu.be\"</string>
   <!-- video.quality.rememberVideoQualityPatch -->
   <string name="morphe_remember_video_quality_last_selected_title">Recorda la qualitat del vídeo</string>
+  <string name="morphe_remember_video_quality_last_selected_ai_hint">Mantingues la resolució que has triat en lloc que l\'aplicació la canvi</string>
   <string name="morphe_remember_video_quality_last_selected_summary">Aplica la teva selecció manual de qualitat a tots els vídeos futurs</string>
   <string name="morphe_remember_video_quality_last_selected_toast_title">Notificacions de canvi de qualitat</string>
   <string name="morphe_remember_video_quality_last_selected_toast_summary">Mostra una notificació quan s\'ha desat una nova qualitat per defecte</string>
@@ -338,6 +377,7 @@ Activa 'Simular fluxos de vídeo' per solucionar la reproducció"</string>
   <string name="morphe_external_potoken_provider_expired_dialog_turn_on">Activa</string>
   <!-- misc.spoof.appversion.spoofAppVersionPatch -->
   <string name="morphe_spoof_app_version_title">Simular versió de l\'app</string>
+  <string name="morphe_spoof_app_version_ai_hint">Recupera una aspecte i un disseny més antics de l\'aplicació</string>
   <string name="morphe_spoof_app_version_summary">Enganya el servidor fent-li creure que fas servir una versió d\'app més antiga per restaurar funcions de la interfície heretades</string>
   <string name="morphe_spoof_app_version_user_dialog_message">"La versió de l'app es simularà com una versió anterior.
 
@@ -411,6 +451,24 @@ L'ID del vídeo que veus s'envia a l'API de Return YouTube Dislike, i els teus \
   <string name="morphe_navigation_bar_screen_summary">Tria quins botons apareixen a la barra de navegació inferior</string>
   <string name="morphe_toolbar_screen_title">Barra d\'eines</string>
   <string name="morphe_toolbar_screen_summary">Tria quins components apareixen a la barra d\'eines</string>
+  <!-- misc.settings.settingsPatch -->
+  <string name="morphe_settings_group_content_title">Contingut</string>
+  <string name="morphe_settings_group_playback_title">Reproducció</string>
+  <string name="morphe_settings_group_integrations_title">Integracions</string>
+  <string name="morphe_settings_group_app_title">App</string>
+  <string name="morphe_comments_screen_title">Comentaris</string>
+  <string name="morphe_feed_screen_title">Canal</string>
+  <string name="morphe_player_screen_title">Reproductor</string>
+  <string name="morphe_video_screen_title">Vídeo</string>
+  <string name="morphe_general_title">General</string>
+  <string name="morphe_navigation_screen_title">Navegació</string>
+  <string name="morphe_privacy_screen_title">Privacitat &amp; enllaços</string>
+  <string name="morphe_morphe_settings_screen_title">Configuració &amp; còpia de seguretat</string>
+  <string name="morphe_settings_search_bar_title">Mostra la barra de cerca a la configuració</string>
+  <string name="morphe_settings_search_bar_summary">La pantalla de configuració mostra una barra de cerca amb els botons Idioma i Sobre, en lloc del nom de la configuració i un botó de cerca</string>
+  <string name="morphe_video_quality_category_title">Qualitat</string>
+  <string name="morphe_video_audio_category_title">Àudio</string>
+  <string name="morphe_video_picture_category_title">Imatge</string>
   <!-- Shared strings -->
   <string name="morphe_duration_1s">1 segon</string>
   <string name="morphe_duration_2s">2 segons</string>
@@ -430,14 +488,10 @@ L'ID del vídeo que veus s'envia a l'API de Return YouTube Dislike, i els teus \
   <string name="morphe_change_start_page_entry_search">Cercar</string>
   <string name="morphe_change_start_page_entry_subscriptions">Subscripcions</string>
   <string name="morphe_change_start_page_title">Pàgina d\'inici</string>
+  <string name="morphe_change_start_page_ai_hint">Quina pestanya o pàgina obre l\'aplicació, com ara Subscripcions, Explorar o Biblioteca</string>
   <string name="morphe_action_buttons_screen_title">Botons d\'acció</string>
-  <string name="morphe_comments_screen_title">Comentaris</string>
-  <string name="morphe_feed_screen_title">Canal</string>
   <string name="morphe_flyout_menu_screen_title">Menú desplegable</string>
-  <string name="morphe_general_title">General</string>
   <string name="morphe_miniplayer_screen_title">Reproductor minimitzat</string>
-  <string name="morphe_player_screen_title">Reproductor</string>
-  <string name="morphe_video_screen_title">Vídeo</string>
   <string name="morphe_appearance_title">Aparença</string>
   <string name="morphe_cancel">Cancel·lar</string>
   <string name="morphe_comments_screen_summary">Tria quins components apareixen a la secció de comentaris</string>
@@ -447,6 +501,7 @@ L'ID del vídeo que veus s'envia a l'API de Return YouTube Dislike, i els teus \
   <string name="morphe_download_force_4k_title">Forçar la disponibilitat de la descàrrega en 4K</string>
   <string name="morphe_glass_opacity_title">Opacitat del vidre</string>
   <string name="morphe_header_logo_title">Logo de la capçalera</string>
+  <string name="morphe_header_logo_ai_hint">El logotip a la cantonada superior esquerra de la pantalla d\'inici</string>
   <string name="morphe_hide_action_bar_title">Oculta la barra d\'accions</string>
   <string name="morphe_hide_cast_button_title">Oculta el botó de Cast</string>
   <string name="morphe_hide_comments_button_title">Oculta el botó de comentaris</string>

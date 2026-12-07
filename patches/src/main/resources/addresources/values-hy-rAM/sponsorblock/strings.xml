@@ -14,9 +14,14 @@
         <string name="summary_key">"First 'item' text
 Second \"item\" text"</string>
 
+    Optional <setting key>_ai_hint strings are only read by the AI settings search and are never
+    shown in the app. Use them to describe what a setting does, or the problem it fixes, in
+    everyday words that are not already in the title or summary.
+
 -->
 <resources>
   <string name="morphe_sb_enabled_title">Միացնել SponsorBlock</string>
+  <string name="morphe_sb_enabled_ai_hint">Ավտոմատ բաց թողնել հովናվորներին, ներածությունները, եզրակացությունները և այլ հատվածներ</string>
   <string name="morphe_sb_enabled_summary">SponsorBlock-ը համայնքային համակարգ է YouTube տեսանյութերի ձանձրալի հատվածները բաց թողնելու համար</string>
   <string name="morphe_sb_voting_button_title">Ցույց տալ քվեարկության կոճակը</string>
   <string name="morphe_sb_voting_button_summary">Ավելացնում է կոճակ՝ հատվածները դրական կամ բացասական գնահատելու համար</string>
@@ -33,6 +38,13 @@ Second \"item\" text"</string>
   <string name="morphe_sb_toast_on_skip_duration_summary">Սահմանեք, թե ինչքան ժամանակ պետք է տեսանելի մնա չեղարկման ծանուցումը</string>
   <string name="morphe_sb_video_length_without_segments_title">Ցույց տալ տեսանյութի տևողությունը՝ առանց հատվածների</string>
   <string name="morphe_sb_video_length_without_segments_summary">Հանում է բոլոր հատվածները փնտրման սլայդերի վրա ցուցադրվող տեսանյութի ընդհանուր տևողությունից</string>
+  <string name="morphe_sb_chapters_title">Ցուցադրել SponsorBlock-ի գլուխները</string>
+  <string name="morphe_sb_chapters_entry_1">Երբեք</string>
+  <string name="morphe_sb_chapters_entry_2">Նախապատվությունը տալ բնօրինակ գլուխներին</string>
+  <string name="morphe_sb_chapters_entry_3">Նախապատվությունը տալ SponsorBlock-ի գլուխներին</string>
+  <string name="morphe_sb_chapters_entry_4">Միացնել բնօրինակ գլուխների հետ</string>
+  <!-- Title of the list of chapters shown when the chapter title next to the video time is tapped. -->
+  <string name="morphe_sb_chapters_sheet_title">Գլուխներ</string>
   <string name="morphe_sb_create_segment_category_title">Նոր հատվածների ստեղծում</string>
   <string name="morphe_sb_create_new_segment_title">Ցույց տալ \"Ստեղծել նոր հատված\" կոճակը</string>
   <string name="morphe_sb_create_new_segment_summary">Ավելացնում է կոճակ տեսանյութերի նվագարկիչին, որը թույլ է տալիս ուղարկել նոր SponsorBlock հատվածներ</string>
@@ -143,14 +155,17 @@ Second \"item\" text"</string>
   <string name="morphe_sb_vote_failed_timeout">Հնարավոր չէ քվեարկել հատվածի համար (API-ի ժամանակը սպառվել է)</string>
   <string name="morphe_sb_vote_failed_unknown_error">Հնարավոր չէ քվեարկել հատվածի համար (կարգավիճակ՝ %1$s %2$s)</string>
   <string name="morphe_sb_vote_failed_forbidden">Հնարավոր չէ քվեարկել հատվածի համար՝ %s</string>
+  <string name="morphe_sb_vote_title">Քվեարկել հատվածների համար</string>
   <string name="morphe_sb_vote_category">Փոխել կատեգորիան</string>
   <string name="morphe_sb_vote_no_segments">Չկան հատվածներ քվեարկելու համար</string>
   <!-- A segment start and end time, such as "02:10 to 03:40". -->
   <string name="morphe_sb_vote_segment_time_to_from">%1$s-ից %2$s</string>
   <!-- %s is the upvotes minus the downvotes of a segment, and can be negative. -->
-  <string name="morphe_sb_vote_segment_score">Միավորներ՝ %s</string>
+  <string name="morphe_sb_vote_segment_votes">Ձայներ %s</string>
   <!-- Shown after the score of a segment that can no longer be removed by downvotes. -->
   <string name="morphe_sb_vote_segment_locked">Արգելափակված</string>
+  <!-- Title of a SponsorBlock chapter in the voting dialog. %s is the chapter name. -->
+  <string name="morphe_sb_vote_chapter_title">Գլուխ՝ %s</string>
   <string name="morphe_sb_new_segment_choose_category">Ընտրեք հատվածի կատեգորիան</string>
   <string name="morphe_sb_new_segment_disabled_category">Կատեգորիան անջատված է կարգավորումներում: Ուղարկելու համար միացրեք կատեգորիան</string>
   <string name="morphe_sb_new_segment_title">SponsorBlock-ի նոր հատված</string>

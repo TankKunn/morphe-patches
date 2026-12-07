@@ -19,6 +19,7 @@ import android.content.Context;
 import android.content.Intent;
 import android.content.res.ColorStateList;
 import android.content.res.Configuration;
+import android.graphics.Bitmap;
 import android.graphics.Canvas;
 import android.graphics.Color;
 import android.graphics.Paint;
@@ -37,8 +38,10 @@ import android.os.SystemClock;
 import android.text.Spannable;
 import android.text.SpannableString;
 import android.text.Spanned;
+import android.text.TextPaint;
 import android.text.method.LinkMovementMethod;
 import android.text.style.AlignmentSpan;
+import android.text.style.ClickableSpan;
 import android.text.style.ForegroundColorSpan;
 import android.util.SparseArray;
 import android.util.TypedValue;
@@ -65,6 +68,7 @@ import androidx.annotation.Nullable;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashSet;
+import java.util.IdentityHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
@@ -75,17 +79,23 @@ import java.util.TreeSet;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.function.Consumer;
 import java.util.function.IntConsumer;
 
+import app.morphe.extension.music.patches.lyrics.LyricsAvailability;
 import app.morphe.extension.music.patches.lyrics.LyricsManager;
+import app.morphe.extension.music.patches.lyrics.LyricsMatch;
 import app.morphe.extension.music.patches.lyrics.LyricsPresentation;
 import app.morphe.extension.music.patches.lyrics.SkipSegments;
+import app.morphe.extension.music.patches.lyrics.derive.LyricsAiEndpointConfig;
+import app.morphe.extension.music.patches.lyrics.derive.LyricsAiEndpointConfig.Feature;
 import app.morphe.extension.music.patches.lyrics.derive.LyricsRomanizer;
 import app.morphe.extension.music.patches.lyrics.derive.LyricsTranslator;
 import app.morphe.extension.music.patches.lyrics.derive.ProcessingProviders;
 import app.morphe.extension.music.patches.lyrics.derive.QuickLRCClient;
 import app.morphe.extension.music.patches.lyrics.derive.SectionDetector;
 import app.morphe.extension.music.patches.lyrics.model.CreditInfo;
+import app.morphe.extension.music.patches.lyrics.model.CreditLink;
 import app.morphe.extension.music.patches.lyrics.model.Lyrics;
 import app.morphe.extension.music.patches.lyrics.model.LyricsBracketSplitter;
 import app.morphe.extension.music.patches.lyrics.model.LyricsLine;
@@ -100,6 +110,7 @@ import app.morphe.extension.music.patches.lyrics.romanizers.ScriptDetector;
 import app.morphe.extension.music.patches.lyrics.session.LockScreenLyrics;
 import app.morphe.extension.music.patches.lyrics.session.MiniplayerLyrics;
 import app.morphe.extension.music.patches.lyrics.storage.LyricsFileSaver;
+import app.morphe.extension.music.patches.lyrics.storage.TrackDuetSwapStore;
 import app.morphe.extension.music.patches.lyrics.ui.GapLineView.GapInterval;
 import app.morphe.extension.music.settings.Settings;
 import app.morphe.extension.music.shared.VideoInformation;
@@ -125,6 +136,8 @@ public final class LyricsPanelView extends FrameLayout
     private static final float INACTIVE_LINE_ALPHA = LyricsViewSupport.INACTIVE_LINE_ALPHA;
     /** Synced lyrics keep the active line this far down the screen, as a share of its height. */
     private static final float SCROLL_ANCHOR_RATIO = 0.16f;
+    /** Lower scroll anchor for hide-played mode. */
+    private static final float HIDE_PLAYED_ANCHOR_RATIO = 0.45f;
     /** The scroll engine's lead time, in the place of the time to the next line. */
     private static final long DEFAULT_SCROLL_LOOK_AHEAD_MS = 350L;
     static final long JUMP_BUTTON_FADE_MS = 200L;
@@ -175,11 +188,73 @@ public final class LyricsPanelView extends FrameLayout
 
     private static final String COPY_ICON = "morphe_yt_copy_bold";
 
+    private static final String DUET_SWAP_ICON = "morphe_duet_swap";
+
     private final Handler handler = new Handler(Looper.getMainLooper());
     private final Runnable updateTranslateLabelRunnable = this::updateTranslateLabel;
     private final Runnable updateRomanizeLabelRunnable = this::updateRomanizeLabel;
 
     private final DynamicBackgroundView dynamicBackgroundView;
+    @Nullable
+    private Bitmap lastBackgroundArtwork;
+
+    void setDynamicBackgroundVisibility(int visibility) {
+        dynamicBackgroundView.setVisibility(visibility);
+    }
+
+    void setDynamicBackgroundFullscreen(boolean fullscreen) {
+        dynamicBackgroundView.setFullscreenSurface(fullscreen);
+    }
+
+    void applyBackground() {
+        Bitmap artwork = LyricsManager.getInstance().getCurrentArtworkBitmap();
+        lastBackgroundArtwork = artwork;
+        if (isFullscreen()) {
+            fullscreenController.applyFullscreenBackground();
+            return;
+        }
+        dynamicBackgroundView.setFullscreenSurface(false);
+        Bitmap photo = LyricsBackgroundStyle.getCachedSurfacePhoto(getContext(), false);
+        boolean showBlurMesh = LyricsBackgroundStyle.usesSurfaceBlurMeshFallback(false, artwork, photo);
+        if (showBlurMesh) {
+            setBackground(null);
+            dynamicBackgroundView.setVisibility(
+                    LyricsBackgroundStyle.shouldShowSurfaceDynamicBlur(false, artwork, photo) ? VISIBLE : GONE);
+        } else {
+            setBackground(LyricsBackgroundStyle.createSurfaceBackground(false, artwork, photo));
+            dynamicBackgroundView.setVisibility(GONE);
+        }
+    }
+
+    private void refreshBackgroundIfArtworkChanged() {
+        if (LyricsBackgroundStyle.savedSurfaceMode(isFullscreen()) == LyricsShareCardRenderer.BackgroundMode.ALBUM_COVER
+                && LyricsManager.getInstance().getCurrentArtworkBitmap() != lastBackgroundArtwork) {
+            applyBackground();
+        }
+    }
+
+    private void applyTextColorOverrideForCurrentState() {
+        if (isFullscreen()) {
+            fullscreenController.applyTextColorOverride();
+            return;
+        }
+        // Default white keeps the app colours in the panel, unless the background is light.
+        boolean keepAppColors = LyricsBackgroundStyle.isDefaultTextColorSlot(
+                LyricsBackgroundStyle.savedTextColorSlot(false))
+                && !LyricsBackgroundStyle.hasLightSolidBackground(false);
+        LyricsColors.applyFullscreenOverride(keepAppColors
+                ? null : LyricsBackgroundStyle.resolveSurfaceTextColor(false));
+    }
+
+    void applyTextColorForCurrentState() {
+        if (isFullscreen()) {
+            fullscreenController.applyTextColorSetting();
+            return;
+        }
+        applyTextColorOverrideForCurrentState();
+        applyLyricColors();
+    }
+
     private final ScrollView scrollView;
     private final LinearLayout linesContainer;
     private final TextView creditView;
@@ -199,6 +274,8 @@ public final class LyricsPanelView extends FrameLayout
     /** Share button (long-pressed for plain text copy or file save), or {@code null} when hidden. */
     @Nullable
     private TextView copyView;
+    @Nullable
+    private TextView duetSwapView;
     @Nullable
     private TextView refreshView;
     private final LinearLayout footerContainer;
@@ -300,7 +377,10 @@ public final class LyricsPanelView extends FrameLayout
      */
     private final List<TextView> agentTags = new ArrayList<>();
 
+    private boolean isDuetSong;
+
     private final List<List<WordTiming>> lineWordSpans = new ArrayList<>();
+    private final List<List<WordTiming>> lineReadingSpans = new ArrayList<>();
     private final List<Integer> lineOriginalStarts = new ArrayList<>();
     private final List<Boolean> lineIsBackground = new ArrayList<>();
     private final List<ForegroundColorSpan> lineUnsungSpans = new ArrayList<>();
@@ -352,7 +432,10 @@ public final class LyricsPanelView extends FrameLayout
             String alignmentMode,
             boolean formattingEnabled,
             boolean relaxScroll,
-            boolean splitBackground) {
+            boolean splitBackground,
+            boolean duetColorsEnabled,
+            boolean duetSwapped,
+            int duetPaletteHash) {
     }
 
     @Nullable
@@ -469,6 +552,7 @@ public final class LyricsPanelView extends FrameLayout
                 // The cached answer is kept here, since ticks carry no news of their own.
                 applyOverlayVisibility();
                 fullscreenController.onTick();
+                refreshBackgroundIfArtworkChanged();
             } catch (Exception ex) {
                 Logger.printDebug(() -> "Could not update lyrics panel view", ex);
             }
@@ -530,6 +614,7 @@ public final class LyricsPanelView extends FrameLayout
 
         creditView = new TextView(context);
         creditView.setTextSize(TypedValue.COMPLEX_UNIT_SP, FOOTER_TEXT_SIZE_SP);
+        creditView.setMovementMethod(LinkMovementMethod.getInstance());
         creditView.setTextColor(LyricsColors.lineTextColor());
         creditView.setTypeface(LyricsFontManager.regularOrMainTypeface());
         creditView.setIncludeFontPadding(false);
@@ -584,6 +669,10 @@ public final class LyricsPanelView extends FrameLayout
             if (bottom - top != oldBottom - oldTop) {
                 updateLinesContainerPadding();
             }
+            // Only the width reflows the lines; a height change alone keeps every line layout.
+            if (right - left != oldRight - oldLeft) {
+                post(this::relayoutAllLines);
+            }
         });
         final Runnable refreshFooterPadding = () -> {
             if (isAttachedToWindow() && scrollView.getHeight() > 0) {
@@ -600,6 +689,12 @@ public final class LyricsPanelView extends FrameLayout
         };
         creditView.addOnLayoutChangeListener(footerContentLayoutListener);
         footerView.addOnLayoutChangeListener(footerContentLayoutListener);
+        linesContainer.addOnLayoutChangeListener((v, left, top, right, bottom, oldLeft, oldTop, oldRight, oldBottom) -> {
+            // Only the width reflows the lines; a height change alone keeps every line layout.
+            if (right - left != oldRight - oldLeft) {
+                post(this::relayoutAllLines);
+            }
+        });
         scrollView.addView(linesContainer, new FrameLayout.LayoutParams(
                 LayoutParams.MATCH_PARENT,
                 LayoutParams.WRAP_CONTENT));
@@ -798,6 +893,10 @@ public final class LyricsPanelView extends FrameLayout
         jumpToCurrentView.bringToFront();
 
         fullscreenController = new LyricsFullscreenController(this);
+        LyricsBackgroundStyle.setStyleChangedListener(() -> {
+            applyDynamicBackgroundSettings();
+            fullscreenController.applyCoverStyleSetting();
+        });
 
         offsetRulerView = new OffsetRulerView(context);
         LayoutParams rulerParams = new LayoutParams(
@@ -870,12 +969,15 @@ public final class LyricsPanelView extends FrameLayout
 
     /** Room below the footer so the last lines and credits clear the bottom toolbar without overscrolling into blank space. */
     private void updateLinesContainerPadding() {
-        final int top = Dim.dp16;
+        final int viewportH = scrollView.getHeight();
+        // Hide-played collapses rows above the anchor: reserve top space instead of pinning to the top.
+        final int top = Settings.LYRICS_HIDE_PLAYED.get() && viewportH > 0
+                ? Math.max(Dim.dp16, getLyricFocusAnchorPx())
+                : Dim.dp16;
         final int bottom = Dim.dp(32);
         if (linesContainer.getPaddingTop() != top || linesContainer.getPaddingBottom() != bottom) {
             linesContainer.setPadding(Dim.dp24, top, Dim.dp24, bottom);
         }
-        final int viewportH = scrollView.getHeight();
         if (viewportH > 0) {
             final int footerTop = Dim.dp24;
             final int footerContentH = (creditView.getVisibility() == VISIBLE ? creditView.getHeight() + Dim.dp16 : 0)
@@ -895,7 +997,102 @@ public final class LyricsPanelView extends FrameLayout
         if (h > 0) {
             updateLinesContainerPadding();
         }
+        if (w != oldw) {
+            post(this::relayoutAllLines);
+        }
         fullscreenController.onSizeChanged();
+    }
+
+    void onContainerGeometryChanged() {
+        post(this::relayoutAllLines);
+    }
+
+    /** Re-applies row geometry first, then re-lays-out lines, in one ordered pass. */
+    private void relayoutAllLines() {
+        if (linesContainer == null) {
+            return;
+        }
+        if (linesContainer.getWidth() <= 0) {
+            // Geometry is a zero-width transient pass, but tag visibility/alpha still need repair.
+            applyShowSection();
+            return;
+        }
+        refreshRowGeometry();
+        invalidateLineWidths();
+        requestLayout();
+        // Layout never clears tags, but re-apply visibility/spacing so a transient state
+        // during a resize or reparent can't leave an agent/section tag hidden or misplaced.
+        applyShowSection();
+    }
+
+    private void invalidateLineWidths() {
+        for (TextView view : lineViews) {
+            if (view instanceof LyricsLineView llv) {
+                llv.invalidateForPanelSizeChange();
+            }
+        }
+    }
+
+    private void refreshRowGeometry() {
+        if (lineRows.isEmpty() || linesContainer == null || linesContainer.getWidth() <= 0) {
+            return;  // a zero width is a transient pass, applied again once laid out
+        }
+        final boolean centerMode = Settings.isAlignmentCenter();
+        final boolean duet = isDuetSong && !centerMode;
+        final int inset = duet ? currentDuetSideInset() : 0;
+        // Applied to every row each time, so a resize or reparent never leaves stale padding or
+        // margins and a left or right aligned line never ends up in an over-wide row.
+        final Set<View> seenRows = Collections.newSetFromMap(new IdentityHashMap<View, Boolean>());
+        for (int i = 0; i < lineRows.size() && i < lineViews.size() && i < agentTags.size(); i++) {
+            final View rowView = lineRows.get(i);
+            if (!(rowView instanceof LinearLayout row) || !seenRows.add(row)) {
+                continue;
+            }
+            final TextView lineView = lineViews.get(i);
+            final boolean right = lineView instanceof LyricsLineView llv && llv.isRightAligned();
+            // Single centered rule shared with newLeadRow; in normal mode this is lineCentered.
+            final boolean lineCentered = lineView instanceof LyricsLineView llv2 && llv2.isCentered();
+            final boolean centered = isCenteredForLayout(lineCentered, centerMode);
+            applyDuetRowPadding(row, right, centered || !duet, inset);
+            // Rows stay inside the lyrics container (the split pane's width), never stretched
+            // over the cover or the panel.
+            if (row.getLayoutParams() instanceof LinearLayout.LayoutParams lp
+                    && (lp.leftMargin != 0 || lp.rightMargin != 0)) {
+                lp.leftMargin = 0;
+                lp.rightMargin = 0;
+                row.setLayoutParams(lp);
+            }
+            final TextView agentTag = agentTags.get(i);
+            if (agentTag != null && agentTag.getLayoutParams() instanceof FrameLayout.LayoutParams lp) {
+                applyAgentTagMargins(lp, right, centered || !duet, inset);
+                agentTag.setLayoutParams(lp);
+            }
+        }
+    }
+
+    private int currentDuetSideInset() {
+        int width = getWidth();
+        if (width <= 0) {
+            width = getResources().getDisplayMetrics().widthPixels;
+        }
+        return LyricsLayoutCalc.duetSideInsetPx(width, Dim.dp(36));
+    }
+
+    /** Single rule for whether a line's row is centered (not inset). In normal mode this is lineCentered. */
+    private static boolean isCenteredForLayout(boolean lineCentered, boolean centerMode) {
+        return centerMode || (!Settings.isAlignmentSameSide() && lineCentered);
+    }
+
+    private static void applyDuetRowPadding(LinearLayout row, boolean isRightAligned,
+                                            boolean centered, int inset) {
+        final int side = centered ? 0 : inset;
+        row.setPadding(isRightAligned ? side : 0, Dim.dp(2), isRightAligned ? 0 : side, Dim.dp(2));
+    }
+
+    private static void applyAgentTagMargins(FrameLayout.LayoutParams lp, boolean isRightAligned,
+                                             boolean centered, int inset) {
+        lp.leftMargin = !centered && isRightAligned ? -inset : 0;
+        lp.rightMargin = !centered && !isRightAligned ? -inset : 0;
     }
 
     /** Touches this close around the view also count as on it. */
@@ -1175,6 +1372,8 @@ public final class LyricsPanelView extends FrameLayout
         try {
             LyricsManager.getInstance().addListener(this);
             scrollEngine.attach();
+            applyBackground();
+            applyTextColorForCurrentState();
             handler.removeCallbacks(ticker);
             handler.post(ticker);
         } catch (Exception ex) {
@@ -1261,6 +1460,12 @@ public final class LyricsPanelView extends FrameLayout
                 refreshInProgress = false;
                 handler.removeCallbacks(refreshLabelResetRunnable);
                 updateRefreshLabel();
+                // The auto swatch follows the artwork of the song now playing, so extract it
+                // here instead of waiting for the share panel to be opened.
+                Utils.runOnBackgroundThread(() -> {
+                    LyricsPaletteCache.refresh();
+                    Utils.runOnMainThread(LyricsBackgroundStyle::notifyStyleChanged);
+                });
             }
             lyrics = newLyrics;
             highlightedIndex = -1;
@@ -1326,23 +1531,28 @@ public final class LyricsPanelView extends FrameLayout
                         dynamicBackgroundView.setVideoId(VideoInformation.getVideoId());
                         rawLyrics = newLyrics;
                         // Ruby follows the romanization, so readings are only made when one is on.
-                        if (Settings.LYRICS_ROMANIZE.get() || Settings.LYRICS_ROMANIZE_ONLY.get()) {
+                        if (LyricsAvailability.ruby()
+                                && (Settings.LYRICS_ROMANIZE.get() || Settings.LYRICS_ROMANIZE_ONLY.get())) {
                             applyRuby();
                             newLyrics = lyrics;
                         } else {
                             showLyrics(newLyrics);
                         }
                         setOverlayVisible(true);
-                        if (Settings.LYRICS_TRANSLATE_ONLY.get()) {
-                            requestTranslateOnly(newLyrics);
-                        } else if (Settings.LYRICS_TRANSLATE.get()) {
-                            onTranslateClicked();
+                        if (LyricsAvailability.translation()) {
+                            if (Settings.LYRICS_TRANSLATE_ONLY.get()) {
+                                requestTranslateOnly(newLyrics);
+                            } else if (Settings.LYRICS_TRANSLATE.get()) {
+                                onTranslateClicked();
+                            }
                         }
-                        if (Settings.LYRICS_ROMANIZE_ONLY.get()) {
-                            requestRomanizeOnly(newLyrics);
-                        } else if (Settings.LYRICS_ROMANIZE.get()
-                                && !LyricsRequests.isRomanizationOff()) {
-                            onRomanizeClicked();
+                        if (LyricsAvailability.romanization()) {
+                            if (Settings.LYRICS_ROMANIZE_ONLY.get()) {
+                                requestRomanizeOnly(newLyrics);
+                            } else if (Settings.LYRICS_ROMANIZE.get()
+                                    && !LyricsRequests.isRomanizationOff()) {
+                                onRomanizeClicked();
+                            }
                         }
                         if (refreshInProgress) {
                             refreshInProgress = false;
@@ -1435,67 +1645,72 @@ public final class LyricsPanelView extends FrameLayout
         Context context = getContext();
         final boolean showSection = Settings.LYRICS_SHOW_SECTION.get();
         String previousLeadSongPart = null;
-        for (int i = 0; i < newLines.size(); i++) {
-            LyricsLine line = newLines.get(i);
-            String songPart = sectionLabel(line);
-            final boolean opensSection = !line.isBG()
-                    && songPart != null && !songPart.isEmpty()
-                    && !songPart.equals(previousLeadSongPart);
-            if (!line.isBG()) {
-                previousLeadSongPart = songPart;
-            }
+        try {
+            for (int i = 0; i < newLines.size(); i++) {
+                LyricsLine line = newLines.get(i);
+                TextView agentTag = agentTags.get(i);
+                if (agentTag != null && !(agentTag.getParent() instanceof FrameLayout)) {
+                    return false;  // bail out before touching any row
+                }
+                String songPart = sectionLabel(line);
+                final boolean opensSection = !line.isBG()
+                        && songPart != null && !songPart.isEmpty()
+                        && !songPart.equals(previousLeadSongPart);
+                if (!line.isBG()) {
+                    previousLeadSongPart = songPart;
+                }
 
-            TextView builtTag = sectionTags.get(i);
-            if (opensSection && builtTag != null) {
-                builtTag.setText(songPart);
-                continue;
-            }
-            TextView agentTag = agentTags.get(i);
-            if (opensSection) {
-                TextView tag = createSectionTag(context, songPart);
-                if (tag == null) {
+                TextView builtTag = sectionTags.get(i);
+                if (opensSection && builtTag != null) {
+                    builtTag.setText(songPart);
                     continue;
                 }
-                if (agentTag != null && !(agentTag.getParent() instanceof FrameLayout)) {
-                    return false;
-                }
-                boolean isRight = (lineViews.get(i) instanceof LyricsLineView llv)
-                        ? llv.isRightAligned()
-                        : ((lineViews.get(i).getGravity()
-                            & Gravity.RELATIVE_HORIZONTAL_GRAVITY_MASK) == Gravity.END);
-                if (agentTag != null && agentTag.getParent() instanceof FrameLayout existingTagRow) {
-                    existingTagRow.addView(tag, tagLayoutParams(isRight));
+                if (opensSection) {
+                    TextView tag = createSectionTag(context, songPart);
+                    if (tag == null) {
+                        continue;
+                    }
+                    boolean isRight = (lineViews.get(i) instanceof LyricsLineView llv)
+                            ? llv.isRightAligned()
+                            : ((lineViews.get(i).getGravity()
+                                & Gravity.RELATIVE_HORIZONTAL_GRAVITY_MASK) == Gravity.END);
+                    if (agentTag != null && agentTag.getParent() instanceof FrameLayout existingTagRow) {
+                        existingTagRow.addView(tag, tagLayoutParams(isRight));
+                    } else {
+                        FrameLayout tagRow = new FrameLayout(context);
+                        tagRow.setClipChildren(false);
+                        tagRow.addView(tag, tagLayoutParams(isRight));
+                        asRow(lineRows.get(i)).addView(tagRow, 0, tagRowLayoutParams(i, showSection));
+                    }
                     sectionTags.set(i, tag);
+                    // Fade the label, never the whole row: a row stuck at alpha 0 hides every tag in it.
                     tag.setAlpha(0f);
                     tag.animate().alpha(1f).setDuration(SECTION_TAG_FADE_IN_MILLIS).start();
-                } else {
-                    FrameLayout tagRow = new FrameLayout(context);
-                    tagRow.addView(tag, tagLayoutParams(isRight));
-                    asRow(lineRows.get(i)).addView(tagRow, 0, tagRowLayoutParams(i, showSection));
-                    sectionTags.set(i, tag);
-                    tagRow.setAlpha(0f);
-                    tagRow.animate().alpha(1f).setDuration(SECTION_TAG_FADE_IN_MILLIS).start();
-                }
-            } else if (builtTag != null) {
-                if (builtTag.getParent() instanceof FrameLayout existingTagRow) {
-                    if (agentTag != null && agentTag.getParent() == existingTagRow) {
-                        existingTagRow.removeView(builtTag);
-                    } else {
-                        asRow(lineRows.get(i)).removeView(existingTagRow);
+                } else if (builtTag != null) {
+                    if (builtTag.getParent() instanceof FrameLayout existingTagRow) {
+                        if (agentTag != null && agentTag.getParent() == existingTagRow) {
+                            existingTagRow.removeView(builtTag);
+                        } else {
+                            asRow(lineRows.get(i)).removeView(existingTagRow);
+                        }
                     }
+                    sectionTags.set(i, null);
+                } else {
+                    continue;
                 }
-                sectionTags.set(i, null);
-            } else {
-                continue;
+                GapLineView gap = gapLineViewsByLine.get(i);
+                if (gap != null) {
+                    gap.setHasTagBelow(showSection && (sectionTags.get(i) != null || agentTag != null));
+                }
             }
-            GapLineView gap = gapLineViewsByLine.get(i);
-            if (gap != null) {
-                gap.setHasTagBelow(showSection && (sectionTags.get(i) != null || agentTag != null));
-            }
+            lyrics = newLyrics;
+            lastBuiltLyrics = newLyrics;
+            rawLyrics = newLyrics;
+        } finally {
+            // Agent metadata is unchanged (sameLineStructure checked it), but a reload can leave a
+            // stale visibility on an agent tag; re-apply visibility/spacing even on an early out.
+            applyShowSection();
         }
-        lyrics = newLyrics;
-        lastBuiltLyrics = newLyrics;
-        rawLyrics = newLyrics;
         return true;
     }
 
@@ -1551,7 +1766,7 @@ public final class LyricsPanelView extends FrameLayout
             resetTransientModes();
         }
 
-        if (!(getParent() instanceof ViewGroup parent)) {
+        if (!(getParent() instanceof ViewGroup parent) || isFullscreen()) {
             return;
         }
 
@@ -1608,6 +1823,11 @@ public final class LyricsPanelView extends FrameLayout
         buttonRow.setVisibility(GONE);
         scrollView.setVisibility(GONE);
         progressBar.setVisibility(VISIBLE);
+    }
+
+    /** Re-enters the current line after a layout change, e.g. a fullscreen transition. */
+    void recenterOnCurrentLineAfterLayout() {
+        post(this::onPanelReopened);
     }
 
     private void onPanelReopened() {
@@ -1672,9 +1892,124 @@ public final class LyricsPanelView extends FrameLayout
         fullscreenController.applySetting();
     }
 
+    public void applyLandscapeCoverSetting() {
+        fullscreenController.applyLandscapeCoverSetting();
+    }
+
+    public void applyCoverStyleSetting() {
+        fullscreenController.applyCoverStyleSetting();
+    }
+
+    public void applyFullscreenTextColorSetting() {
+        applyTextColorForCurrentState();
+    }
+
+    public void applyDuetColorSettings() {
+        updateDuetSwapButtonVisibility();
+        updateDuetSwapButtonLook(isCurrentTrackDuetSwapped());
+        applyLyricColors();
+    }
+
+    @Nullable
+    private TrackInfo currentTrackInfo() {
+        TrackInfo current = LyricsManager.getInstance().getCurrentTrack();
+        return current != null ? current : lastKnownTrack;
+    }
+
+    private boolean isCurrentTrackDuetSwapped() {
+        return TrackDuetSwapStore.isSwapped(currentTrackInfo());
+    }
+
+    private boolean isDuetSwapVisibleForCurrentLyrics() {
+        return LyricsDuetColors.isEnabled()
+                && LyricsDuetColors.isDuetSong(lyrics)
+                && (transcribePromptView == null || transcribePromptView.getVisibility() != VISIBLE);
+    }
+
+    private void updateDuetSwapButtonVisibility() {
+        if (duetSwapView == null) {
+            return;
+        }
+        duetSwapView.setVisibility(isDuetSwapVisibleForCurrentLyrics() ? VISIBLE : GONE);
+        normalizeButtonRowSpacing();
+        if (footerContainer != null && footerContainer.getVisibility() == VISIBLE) {
+            updateButtonRowVisibility();
+        }
+    }
+
+    private void updateDuetSwapButtonLook(boolean swapped) {
+        if (duetSwapView == null) {
+            return;
+        }
+        applyButtonAppearance(duetSwapView, swapped);
+    }
+
+    private void onDuetSwapClicked() {
+        TrackInfo track = currentTrackInfo();
+        if (track == null || !isDuetSwapVisibleForCurrentLyrics()) {
+            return;
+        }
+        boolean swapped = TrackDuetSwapStore.toggleSwapped(track);
+        updateDuetSwapButtonLook(swapped);
+        applyLyricColors();
+        Utils.showToastShort(str(swapped
+                ? "morphe_music_lyrics_duet_swapped"
+                : "morphe_music_lyrics_duet_restored"));
+        PlayerLiveLyricsView.onSettingsChanged(false);
+    }
+
+    private void applyChromeColors() {
+        LyricsColors.invalidate();
+        final int color = LyricsColors.lineTextColor();
+        creditView.setTextColor(color);
+        shareSelectionCountView.setTextColor(color);
+        LyricsViewSupport.applyFooterStyle(footerView);
+        LyricsViewSupport.applyFooterStyle(transcribePromptView);
+        retintButton(translateView);
+        retintButton(romanizeView);
+        retintButton(dualPillView);
+        retintButton(copyView);
+        retintButton(duetSwapView);
+        retintButton(refreshView);
+        retintButton(jumpToCurrentView);
+        if (isFullscreen()) {
+            fullscreenController.applyChromeColors();
+        }
+    }
+
+    public void applyLyricColors() {
+        applyChromeColors();
+        applyLyricLayoutSettings();
+    }
+
+    /** Default/reset keeps the app background; an explicit surface solid background colour can be used. */
+    private int activeButtonForeground() {
+        boolean fullscreen = isFullscreen();
+        boolean solidActive = LyricsBackgroundStyle.savedSurfaceMode(fullscreen) == LyricsShareCardRenderer.BackgroundMode.SOLID_COLOR
+                && LyricsBackgroundStyle.savedSurfaceColorSlot(fullscreen) != 0;
+        return solidActive
+                ? LyricsBackgroundStyle.surfaceSolidColor(fullscreen, ThemeUtils.getAppBackgroundColor())
+                : ThemeUtils.getAppBackgroundColor();
+    }
+
+    private void retintButton(@Nullable TextView button) {
+        if (button == null || !(button.getBackground() instanceof GradientDrawable pill)) {
+            return;
+        }
+        ColorStateList pillColor = pill.getColor();
+        final int background = pillColor == null ? 0 : pillColor.getDefaultColor();
+        final int foreground = background == ACTIVE_BUTTON_BG_COLOR
+                ? activeButtonForeground() : LyricsColors.lineTextColor();
+        LyricsViewSupport.setButtonColors(button, pill, button.getCompoundDrawablesRelative(),
+                background, foreground);
+    }
+
     private void showLyrics(Lyrics newLyrics) {
         try {
+            applyBackground();
+            applyTextColorOverrideForCurrentState();
             buildLyrics(newLyrics);
+            applyChromeColors();
             fullscreenController.onLyricsChanged();
         } catch (Throwable ex) {
             Logger.printExceptionIfDebug(() -> "Debug: buildLyrics failure", ex);
@@ -1722,6 +2057,9 @@ public final class LyricsPanelView extends FrameLayout
     }
 
     private InPlaceRowSignature currentInPlaceSignature(Lyrics targetLyrics) {
+        boolean duetEnabled = LyricsDuetColors.isEnabled() && LyricsDuetColors.isDuetSong(targetLyrics);
+        boolean duetSwapped = duetEnabled && isCurrentTrackDuetSwapped();
+        int duetHash = duetEnabled ? LyricsDuetColors.paletteSignature() : 0;
         return new InPlaceRowSignature(
                 Settings.LYRICS_TEXT_SIZE.get(),
                 LyricsColors.lineTextColor(),
@@ -1731,7 +2069,10 @@ public final class LyricsPanelView extends FrameLayout
                 Settings.LYRICS_ALIGNMENT_MODE.get(),
                 LyricsPresentation.isFormattingEnabled(),
                 LyricsViewSupport.isRelaxScrollEnabled(),
-                Settings.LYRICS_SPLIT_BACKGROUND.get());
+                Settings.LYRICS_SPLIT_BACKGROUND.get(),
+                duetEnabled,
+                duetSwapped,
+                duetHash);
     }
 
     static boolean hasMatchingSongParts(Lyrics a, Lyrics b) {
@@ -1761,6 +2102,7 @@ public final class LyricsPanelView extends FrameLayout
                 || lineViews.size() != count
                 || lineRows.size() != count
                 || lineWordSpans.size() != count
+                || lineReadingSpans.size() != count
                 || lineOriginalStarts.size() != count
                 || lineUnsungSpans.size() != count
                 || lineIsBackground.size() != count
@@ -1819,6 +2161,10 @@ public final class LyricsPanelView extends FrameLayout
 
         final boolean blurInactive = Settings.LYRICS_BLUR_INACTIVE.get() && !followState.isBrowsing() && newLyrics.synced();
         animateCreditBlockLook(false, 4, 0L, !followState.isBrowsing(), newLyrics.synced(), blurInactive, true);
+
+        // Section/agent tags are created while rows are built; apply the current show-section
+        // state once the whole list exists so no rebuilt tag is left hidden or stale.
+        applyShowSection();
     }
 
     private void buildLyrics(Lyrics newLyrics) {
@@ -1906,6 +2252,8 @@ public final class LyricsPanelView extends FrameLayout
         final int generation = buildGeneration.get();
         LineRowBuilder rows = new LineRowBuilder(newLyrics, contentInBuild, preserveHidePosition,
                 prevCount, prevViews, prevSpans, prevActiveSet, prevHighlighted);
+        isDuetSong = rows.isDuetSong;
+        post(this::refreshRowGeometry);
         onlyModeState.setBuilt(rows.onlySnap);
         lastBuiltInPlaceSignature = (rows.onlySnap == OnlyModeState.Mode.NONE && !contentInBuild)
                 ? currentInPlaceSignature(newLyrics) : null;
@@ -1952,6 +2300,10 @@ public final class LyricsPanelView extends FrameLayout
 
         final boolean blurInactive = Settings.LYRICS_BLUR_INACTIVE.get() && !followState.isBrowsing() && newLyrics.synced();
         animateCreditBlockLook(false, 4, 0L, !followState.isBrowsing(), newLyrics.synced(), blurInactive, true);
+
+        // Section/agent tags are created while rows are built; apply the current show-section
+        // state once the whole list exists so no rebuilt tag is left hidden or stale.
+        applyShowSection();
     }
 
     /**
@@ -1985,6 +2337,7 @@ public final class LyricsPanelView extends FrameLayout
         @Nullable
         String previousLeadAgentId;
         @Nullable
+        final LyricsDuetColors.DuetPlan duetPlan;
         LinearLayout currentParentRow;
         int currentParentIdx = -1;
         int curParentForAlign = -1;
@@ -2005,6 +2358,7 @@ public final class LyricsPanelView extends FrameLayout
             context = getContext();
             textSize = Settings.LYRICS_TEXT_SIZE.get();
             foregroundColor = LyricsColors.lineTextColor();
+            duetPlan = LyricsDuetColors.activePlanFor(newLyrics, isCurrentTrackDuetSwapped());
             lineGestures = Settings.LYRICS_TAP_TO_SEEK.get();
             tapToSeek = newLyrics.synced() && lineGestures;
             isSynced = newLyrics.synced();
@@ -2023,8 +2377,7 @@ public final class LyricsPanelView extends FrameLayout
                 }
             }
             isDuetSong = duet;
-            duetSideInset = Math.max(Dim.dp(36),
-                    (int) (context.getResources().getDisplayMetrics().widthPixels * 0.18f));
+            duetSideInset = currentDuetSideInset();
         }
 
         /** Adds the view of a line, to a row of its own or to its lead line's row. */
@@ -2047,8 +2400,11 @@ public final class LyricsPanelView extends FrameLayout
                     && i < prevSpans.size()
                     ? prevSpans.get(i) : Collections.emptyList();
             lineWordSpans.add(reusePrevious ? gapTimings : new ArrayList<>());
+            lineReadingSpans.add(Collections.emptyList());
 
             LyricsLineView lineView = new LyricsLineView(context);
+            final int duetColor = duetPlan.colorForLine(i);
+            lineView.setCustomBaseColor(duetColor);
             lineView.setScrollEngine(scrollEngine);
             lineView.setSecondary(isSec);
             lineView.setIsRightAligned(isRightAligned);
@@ -2076,15 +2432,16 @@ public final class LyricsPanelView extends FrameLayout
                 LyricsSpanBuilder.BuildResult result;
                 if (LyricsPresentation.isFormattingEnabled()) {
                     LyricsSpanBuilder.PresentedLine presentation = presentRawLine(newLyrics, line,
-                            i, onlySnap, baseLinePaint, isRightAligned);
+                            i, onlySnap, baseLinePaint, isRightAligned, duetColor);
                     result = presentation.display();
                     gapTimings = presentation.words();
                     gapOrigStart = presentation.originalStart();
                     lineWordSpans.set(i, gapTimings);
+                    lineReadingSpans.set(i, Collections.emptyList());
                 } else {
                     result = LyricsSpanBuilder.buildLineText(line, gapTimings, i,
                             perWordRomaji, romanizedLines, translatedLines, onlyModeState.mode(),
-                            baseLinePaint, isRightAligned, romanizedFromEmbedded);
+                            baseLinePaint, isRightAligned, romanizedFromEmbedded, duetColor);
                     gapOrigStart = result.originalStart();
                 }
                 lineView.setText(result.text());
@@ -2106,8 +2463,9 @@ public final class LyricsPanelView extends FrameLayout
                 lineView.setAdjustedEndTimeMs(retimedLyrics.get(i).adjustedEndTimeMs());
             }
             if (reusePrevious && preserveHidePosition) {
+                lineView.setReadingTimings(Collections.emptyList());
                 lineView.setHighlight(gapTimings, prevView.positionMs, prevView.allSung,
-                        LyricsColors.unsungWordColor(), gapOrigStart);
+                        lineView.effectiveUnsungWordColor(), gapOrigStart);
             }
             final int effectiveLeadIdx = isSec ? currentParentIdx : i;
             final boolean initialActive = !newLyrics.synced()
@@ -2115,7 +2473,8 @@ public final class LyricsPanelView extends FrameLayout
                     || prevActiveSet.contains(effectiveLeadIdx)
                     || effectiveLeadIdx == prevHighlighted
                     || i == prevHighlighted));
-            styleLineView(lineView, line, isSec, initialActive, textSize, foregroundColor,
+            styleLineView(lineView, line, isSec, initialActive, textSize,
+                    lineView.effectiveLineTextColor(),
                     isSynced, contentInBuild);
 
             setTapToSeek(lineView, line, i, effectiveLeadIdx, isSec, tapToSeek);
@@ -2168,10 +2527,13 @@ public final class LyricsPanelView extends FrameLayout
             final String agentName = agentChanged && agentNames != null
                     ? agentNames.get(agentId) : null;
             TextView agentTag = createSectionTag(context, agentName);
+            if (agentTag != null && duetColor != 0) {
+                agentTag.setTextColor(0xEB000000 | (duetColor & 0x00FFFFFF));
+            }
 
             if (sectionTag != null || agentTag != null) {
-                final boolean centeredForLayout = Settings.isAlignmentCenter()
-                        || (!Settings.isAlignmentSameSide() && line.isCentered());
+                final boolean centeredForLayout = isCenteredForLayout(line.isCentered(),
+                        Settings.isAlignmentCenter());
                 final int effectiveDuetInset = (isDuetSong && !centeredForLayout)
                         ? duetSideInset : 0;
                 addTagRow(context, lineRow, sectionTag, agentTag, i, isRightAligned, effectiveDuetInset);
@@ -2203,12 +2565,13 @@ public final class LyricsPanelView extends FrameLayout
     private LyricsSpanBuilder.PresentedLine presentRawLine(Lyrics newLyrics, LyricsLine line,
                                                            int i, OnlyModeState.Mode onlySnap,
                                                            Paint baseLinePaint,
-                                                           boolean isRightAligned) {
+                                                           boolean isRightAligned,
+                                                           int baseColorOverride) {
         List<WordTiming> rawTimings = LyricsSpanBuilder
                 .computeWordTimings(newLyrics.lines(), i, onlySnap != OnlyModeState.Mode.NONE || Settings.LYRICS_WORD_SYNC.get());
         LyricsSpanBuilder.BuildResult raw = LyricsSpanBuilder.buildLineText(line,
                 rawTimings, i, perWordRomaji, romanizedLines, translatedLines, onlyModeState.mode(),
-                baseLinePaint, isRightAligned, romanizedFromEmbedded);
+                baseLinePaint, isRightAligned, romanizedFromEmbedded, baseColorOverride);
         return LyricsSpanBuilder.present(raw,
                 LyricsViewSupport.wordSpansFor(raw, onlySnap != OnlyModeState.Mode.NONE, rawTimings));
     }
@@ -2245,7 +2608,7 @@ public final class LyricsPanelView extends FrameLayout
         lineView.setLetterSpacing(LyricsViewSupport.lineLetterSpacing(line.text(), textSize));
 
         if (isSynced) {
-            lineView.setTextColor(LyricsColors.unsungWordColor());
+            lineView.setTextColor(lineView.effectiveUnsungWordColor());
         }
     }
 
@@ -2280,17 +2643,10 @@ public final class LyricsPanelView extends FrameLayout
         lineRow.setClipChildren(false);
         lineRow.setClipToPadding(false);
 
-        final boolean centeredForLayout = Settings.isAlignmentCenter()
-                || (!Settings.isAlignmentSameSide() && line.isCentered());
-        if (isDuetSong && !centeredForLayout) {
-            if (isRightAligned) {
-                lineRow.setPadding(duetSideInset, Dim.dp(2), 0, Dim.dp(2));
-            } else {
-                lineRow.setPadding(0, Dim.dp(2), duetSideInset, Dim.dp(2));
-            }
-        } else {
-            lineRow.setPadding(0, Dim.dp(2), 0, Dim.dp(2));
-        }
+        // Single centered rule shared with refreshRowGeometry.
+        final boolean centeredForLayout = isCenteredForLayout(line.isCentered(),
+                Settings.isAlignmentCenter());
+        applyDuetRowPadding(lineRow, isRightAligned, !isDuetSong || centeredForLayout, duetSideInset);
         return lineRow;
     }
 
@@ -2304,18 +2660,14 @@ public final class LyricsPanelView extends FrameLayout
             gv.setHasTagBelow(showSection && (sectionTag != null || agentTag != null));
         }
         FrameLayout tagRow = new FrameLayout(context);
+        // The agent tag sits on the opposite side with a negative inset; the row must not clip it.
+        tagRow.setClipChildren(false);
         if (sectionTag != null) {
             tagRow.addView(sectionTag, tagLayoutParams(isRightAligned));
         }
         if (agentTag != null) {
             FrameLayout.LayoutParams lp = tagLayoutParams(!isRightAligned);
-            if (duetSideInset > 0) {
-                if (isRightAligned) {
-                    lp.leftMargin = -duetSideInset;
-                } else {
-                    lp.rightMargin = -duetSideInset;
-                }
-            }
+            applyAgentTagMargins(lp, isRightAligned, duetSideInset == 0, duetSideInset);
             tagRow.addView(agentTag, lp);
         }
         lineRow.addView(tagRow, tagRowLayoutParams(i, showSection));
@@ -2542,6 +2894,7 @@ public final class LyricsPanelView extends FrameLayout
                 // out of range, leaving that line lit in one go.
                 if (generation != buildGeneration.get() || lyrics == null
                         || i >= lineWordSpans.size()
+                        || i >= lineReadingSpans.size()
                         || i >= lineViews.size()
                         || i >= lineOriginalStarts.size()) {
                     return;
@@ -2550,11 +2903,12 @@ public final class LyricsPanelView extends FrameLayout
                 TextView prevRaw = i < prevViews.size() ? prevViews.get(i) : null;
                 LyricsLineView prevView = prevRaw instanceof LyricsLineView pv ? pv : null;
                 if (i < newLyrics.lines().size()) {
+                    int lineDuetColor = tv instanceof LyricsLineView lv ? lv.getCustomBaseColor() : 0;
                     LyricsSpanBuilder.BuildResult result =
                             LyricsSpanBuilder.buildLineText(newLyrics.lines().get(i),
                                     allTimings.get(i), i,
                                     perWordRomaji, romanizedLines, translatedLines, onlyModeState.mode(),
-                                    baseLinePaint, lineRightAligned[i], romanizedFromEmbedded);
+                                    baseLinePaint, lineRightAligned[i], romanizedFromEmbedded, lineDuetColor);
                     LyricsSpanBuilder.PresentedLine presentation = LyricsSpanBuilder.present(result,
                             LyricsViewSupport.wordSpansFor(result, only, allTimings.get(i)));
                     result = presentation.display();
@@ -2586,9 +2940,19 @@ public final class LyricsPanelView extends FrameLayout
                     }
                     lineOriginalStarts.set(i, presentation.originalStart());
                     tv.setText(result.text());
-                    lineUnsungSpans.set(i, result.unsungSpan());
+                    // When word sync is off, do not attach an unsung span; a late pass landing
+                    // after the toggle must not re-light the last word.
+                    if (Settings.LYRICS_WORD_SYNC.get()) {
+                        lineUnsungSpans.set(i, result.unsungSpan());
+                    } else {
+                        lineUnsungSpans.set(i, null);
+                    }
                     lineWordSpans.set(i, resolvedSpans);
+                    List<WordTiming> readingSpans = LyricsViewSupport.readingSpansFor(
+                            result, only, allTimings.get(i));
+                    lineReadingSpans.set(i, readingSpans);
                     if (tv instanceof LyricsLineView lineView) {
+                        lineView.setReadingTimings(readingSpans);
                         lineView.setDeferSyllableBuild(
                                 sameContent && nearViewport != null && !near);
                         lineView.setTranslationBounds(result.transStart(), result.transEnd());
@@ -2600,9 +2964,14 @@ public final class LyricsPanelView extends FrameLayout
                         lineView.setSmallRunHoldsWords(result.smallRunHoldsWords());
                         // Always populate wordTimings and unsungColor on the view immediately
                         // after setting text so word sync and syllable readings are ready.
-                        lineView.setHighlight(resolvedSpans, lineView.positionMs,
-                                lineView.allSung, unsungColor,
-                                presentation.originalStart());
+                        if (Settings.LYRICS_WORD_SYNC.get()) {
+                            lineView.setHighlight(resolvedSpans, lineView.positionMs,
+                                    lineView.allSung, lineView.effectiveUnsungWordColor(),
+                                    presentation.originalStart());
+                        } else {
+                            lineView.setHighlight(Collections.emptyList(), Long.MIN_VALUE,
+                                    false, 0, presentation.originalStart());
+                        }
                         if (!contentInBuild && sameContent) {
                             if (near) {
                                 if (hasTransNow && freshTrans[i]) {
@@ -2912,7 +3281,7 @@ public final class LyricsPanelView extends FrameLayout
         }
 
         if (!lines.isEmpty()) {
-            creditView.setText(buildFooterSpannable(lines));
+            creditView.setText(buildFooterSpannable(lines, this::openUrl));
             creditView.setVisibility(Settings.LYRICS_HIDE_INFO.get() ? GONE : VISIBLE);
         } else {
             creditView.setText("");
@@ -2922,6 +3291,8 @@ public final class LyricsPanelView extends FrameLayout
         footerView.setVisibility(VISIBLE);
         updateLinesContainerPadding();
         restoreToolbarButtons();
+        updateDuetSwapButtonVisibility();
+        updateDuetSwapButtonLook(isCurrentTrackDuetSwapped());
         updateButtonRowVisibility();
         updateTranslateLabel();
         updateRomanizeLabel();
@@ -3116,11 +3487,14 @@ public final class LyricsPanelView extends FrameLayout
             setButtonLabel(translateView, str("morphe_translating"), true);
 
             LyricsTranslator.translate(track, current, current.providerName(),
-                    (lines, fromGoogle, fromAI, model, skipped) -> {
+                    (lines, fromGoogle, fromAI, model, skipped, failureReason) -> {
                         if (!onlyModeState.isCurrentTranslate(requestId) || !onlyModeState.isTranslateInProgress()) {
                             return;
                         }
                         onlyModeState.finishTranslate();
+                        if (!LyricsAvailability.translation()) {
+                            return;
+                        }
 
                         // The track moved on while the translation was in flight.
                         if (hasLyricsChanged(current)) {
@@ -3135,7 +3509,7 @@ public final class LyricsPanelView extends FrameLayout
                             translatedAiModel = model;
                         }
                         if (lines == null && !skipped) {
-                            toastError(str("morphe_music_lyrics_translate_failed"));
+                            toastTranslateFailed(failureReason);
                         }
                         showLyrics(activeLyrics);
                         if (translatedLines != null) {
@@ -3223,6 +3597,9 @@ public final class LyricsPanelView extends FrameLayout
     }
 
     private void requestTranslateOnly(Lyrics current) {
+        if (!LyricsAvailability.translation()) {
+            return;
+        }
         TrackInfo track = LyricsManager.getInstance().getCurrentTrack();
         if (track == null || current == null || onlyModeState.isTranslateInProgress()) {
             return;
@@ -3252,13 +3629,16 @@ public final class LyricsPanelView extends FrameLayout
         setButtonLabel(translateView, str("morphe_translating"), true);
 
         LyricsTranslator.translate(track, current, current.providerName(),
-                (lines, fromGoogle, fromAI, model, skipped) -> {
+                (lines, fromGoogle, fromAI, model, skipped, failureReason) -> {
                     // A side the dual mode handed back lands as the small run, not as the line.
                     final boolean asOnly = Settings.LYRICS_TRANSLATE_ONLY.get();
                     if (!onlyModeState.isCurrentTranslate(requestId) || !asOnly && !onlyModeState.isTranslateInProgress()) {
                         return;
                     }
                     onlyModeState.finishTranslate();
+                    if (!LyricsAvailability.translation()) {
+                        return;
+                    }
                     if (hasLyricsChanged(current)) {
                         return;
                     }
@@ -3272,7 +3652,7 @@ public final class LyricsPanelView extends FrameLayout
                     if (translatedLines == null) {
                         // Nothing to translate is not a failure.
                         if (!skipped) {
-                            toastError(str("morphe_music_lyrics_translate_failed"));
+                            toastTranslateFailed(failureReason);
                         }
                         fallBackFromDualMode(false);
                         return;
@@ -3302,6 +3682,9 @@ public final class LyricsPanelView extends FrameLayout
     }
 
     private void requestNormalTranslate(Lyrics current, TrackInfo track) {
+        if (!LyricsAvailability.translation()) {
+            return;
+        }
         if (restoreStashedTranslation(current)) {
             Settings.LYRICS_TRANSLATE.save(true);
             Settings.LYRICS_TRANSLATE_ONLY.save(false);
@@ -3319,11 +3702,14 @@ public final class LyricsPanelView extends FrameLayout
         setButtonLabel(translateView, str("morphe_translating"), true);
 
         LyricsTranslator.translate(track, current, current.providerName(),
-                (lines, fromGoogle, fromAI, model, skipped) -> {
+                (lines, fromGoogle, fromAI, model, skipped, failureReason) -> {
                     if (!onlyModeState.isCurrentTranslate(requestId) || !onlyModeState.isTranslateInProgress()) {
                         return;
                     }
                     onlyModeState.finishTranslate();
+                    if (!LyricsAvailability.translation()) {
+                        return;
+                    }
 
                     // The track moved on while the translation was in flight.
                     if (hasLyricsChanged(current)) {
@@ -3338,7 +3724,7 @@ public final class LyricsPanelView extends FrameLayout
                         translatedAiModel = model;
                     }
                     if (lines == null && !skipped) {
-                        toastError(str("morphe_music_lyrics_translate_failed"));
+                        toastTranslateFailed(failureReason);
                     }
                     showLyrics(activeLyrics);
                     if (translatedLines != null) {
@@ -3378,16 +3764,14 @@ public final class LyricsPanelView extends FrameLayout
         applyModeEvent(OnlyModeState.Event.CLEAR_ROMANIZE);
     }
 
-    /** Leaves the modes held by a button that is being hidden, so a mode goes with its button. */
+    /** Leaves the modes and saved flags held by a button that is being hidden, so a mode goes with its button. */
     public void releaseOnlyModesForHiddenButtons(boolean translateOff, boolean romanizeOff) {
-        final boolean releaseTranslate = translateOff && (onlyModeState.mode() == OnlyModeState.Mode.TRANS
-                || onlyModeState.mode() == OnlyModeState.Mode.BOTH || onlyModeState.dualPillActive());
-        final boolean releaseRomanize = romanizeOff && (onlyModeState.mode() == OnlyModeState.Mode.ROMA
-                || onlyModeState.mode() == OnlyModeState.Mode.BOTH || onlyModeState.dualPillActive());
-        if (releaseTranslate) {
+        // Dispatch even with no mode active: that is when a saved flag is left over from app
+        // start or a track change, and the HIDE event is what clears it.
+        if (translateOff) {
             applyModeEvent(OnlyModeState.Event.HIDE_TRANSLATE);
         }
-        if (releaseRomanize) {
+        if (romanizeOff) {
             applyModeEvent(OnlyModeState.Event.HIDE_ROMANIZE);
         }
     }
@@ -3510,7 +3894,8 @@ public final class LyricsPanelView extends FrameLayout
         stashedRomanization = new StashedRomanization(
                 romanizedLines, perWordRomaji, romanizedFromGoogle, romanizedFromAI,
                 romanizedFromEmbedded, romanizedAiModel, romanizedLocalDictionary,
-                appliedRubyLanguage, source, romanizeCacheSignature());
+                appliedRubyLanguage, hasRubyInLyrics(source) ? source : null,
+                source, romanizeCacheSignature());
     }
 
     private boolean restoreStashedTranslation(Lyrics current) {
@@ -3543,8 +3928,42 @@ public final class LyricsPanelView extends FrameLayout
         romanizedAiModel = stashed.aiModel();
         romanizedLocalDictionary = stashed.localDictionary();
         appliedRubyLanguage = stashed.appliedRubyLanguage();
+        // Restore the ruby-bearing snapshot stripped by hideRuby on only/dual exit.
+        if (stashed.rubyAppliedLyrics() != null) {
+            lyrics = copySectionLabels(stashed.rubyAppliedLyrics(), current);
+        }
         stashedRomanization = null;
         return true;
+    }
+
+    /**
+     /** Restores a stashed ruby snapshot while adopting the live lyrics' current section labels. */
+    static Lyrics copySectionLabels(Lyrics target, @Nullable Lyrics sectionSource) {
+        if (sectionSource == null || target.lines().size() != sectionSource.lines().size()) {
+            return target;
+        }
+        List<LyricsLine> base = target.lines();
+        List<LyricsLine> sec = sectionSource.lines();
+        List<LyricsLine> updated = null;
+        for (int i = 0; i < base.size(); i++) {
+            LyricsLine b = base.get(i);
+            String part = sec.get(i).songPart();
+            if (Objects.equals(b.songPart(), part)) {
+                if (updated != null) {
+                    updated.add(b);
+                }
+                continue;
+            }
+            if (updated == null) {
+                updated = new ArrayList<>(base.size());
+                for (int j = 0; j < i; j++) {
+                    updated.add(base.get(j));
+                }
+            }
+            updated.add(new LyricsLine(b.startTimeMs(), b.endTimeMs(), b.text(), b.words(),
+                    b.agentId(), b.isDuet(), b.isBG(), part));
+        }
+        return updated != null ? target.withLines(updated) : target;
     }
 
     private static boolean lineTextsDiffer(@Nullable Lyrics a, @Nullable Lyrics b) {
@@ -3570,25 +3989,30 @@ public final class LyricsPanelView extends FrameLayout
     }
 
     private static String translateCacheSignature() {
+        final LyricsAiEndpointConfig.Endpoint endpoint =
+                LyricsAiEndpointConfig.effective(Feature.TRANSLATION);
         return Settings.LYRICS_TRANSLATION_PROVIDERS.get()
                 + '|' + LyricsRequests.translationLanguage()
-                + '|' + Settings.LYRICS_AI_BASE_URL.get()
-                + '|' + Settings.LYRICS_AI_MODEL.get()
+                + '|' + endpoint.baseUrl()
+                + '|' + endpoint.model()
                 + '|' + Settings.LYRICS_AI_TRANSLATION_PROMPT.get()
                 + '|' + (Settings.LYRICS_DEEPL_API_KEY.get().isEmpty() ? 0 : 1);
     }
 
     private static String romanizeCacheSignature() {
+        final LyricsAiEndpointConfig.Endpoint endpoint =
+                LyricsAiEndpointConfig.effective(Feature.ROMANIZATION);
         return Settings.LYRICS_ROMANIZATION_PROVIDERS.get()
                 + '|' + LyricsRequests.romanizationLanguage()
                 + '|' + Settings.LYRICS_RUBY_LANGUAGE.get()
                 + '|' + Settings.LYRICS_ALLOW_TRANSLITERATION.get()
                 + '|' + Settings.LYRICS_JAPANESE_DICT_ENGINE.get()
+                + '|' + Settings.LYRICS_CLDR_READING_STYLE.get()
                 + '|' + RubyGenerator.activeJapaneseDictionaryName()
                 + '|' + RimeDictionaryStore.isActive()
                 + '|' + RimeDictionaryStore.isReady()
-                + '|' + Settings.LYRICS_AI_BASE_URL.get()
-                + '|' + Settings.LYRICS_AI_MODEL.get()
+                + '|' + endpoint.baseUrl()
+                + '|' + endpoint.model()
                 + '|' + Settings.LYRICS_AI_ROMANIZATION_PROMPT.get()
                 + '|' + Settings.LYRICS_AI_RUBY_PROMPT.get();
     }
@@ -3623,12 +4047,15 @@ public final class LyricsPanelView extends FrameLayout
 
     /** Ruby follows the romanization: it is only drawn while a reading is being shown. */
     private boolean rubyDrawn() {
-        return normalRomanizeActive();
+        // A reading line is not ruby; otherwise Thai takes the syllable-cache path and stays dark.
+        return normalRomanizeActive() && lyrics != null && hasRubyInLyrics(lyrics);
     }
 
     /** Takes the readings off the words, for a romanization that was just turned off. */
     private Lyrics hideRuby(Lyrics current) {
         rubyRequestId++;
+        // Clear the language so a romanize reload re-applies the readings.
+        appliedRubyLanguage = null;
         final Lyrics stripped = RubyGenerator.stripRuby(current);
         lyrics = stripped;
         return stripped;
@@ -3655,6 +4082,16 @@ public final class LyricsPanelView extends FrameLayout
         }
         try {
             if (translation) {
+                if (!LyricsAvailability.translation()) {
+                    // The setting can still be changed from outside the hidden button. Drop the
+                    // old result instead of leaving it on screen with no way to toggle it off.
+                    invalidateTranslate();
+                    stashedTranslation = null;
+                    clearTranslatedData();
+                    showLyrics(current);
+                    updateFooter();
+                    return;
+                }
                 stashedTranslation = null;
                 if (translatedLines == null && !onlyModeState.isTranslateInProgress()) {
                     updateFooter();
@@ -3669,6 +4106,14 @@ public final class LyricsPanelView extends FrameLayout
                     requestNormalTranslate(current, track);
                 }
             } else {
+                if (!LyricsAvailability.romanization()) {
+                    invalidateRomanize();
+                    stashedRomanization = null;
+                    clearRomanizedData();
+                    showLyrics(hideRuby(current));
+                    updateFooter();
+                    return;
+                }
                 // Keep the Rime row in step with the language, so the provider list needs no trip
                 // to the settings.
                 stashedRomanization = null;
@@ -3834,15 +4279,20 @@ public final class LyricsPanelView extends FrameLayout
      * Opens the lyrics source URL in a browser.
      */
     private void onSourceClicked() {
+        openUrl(currentSourceUrl);
+    }
+
+    /** Opens a URL, such as the source or one carried by a credit line. */
+    private void openUrl(@Nullable String url) {
         try {
-            if (currentSourceUrl == null || currentSourceUrl.isEmpty()) {
+            if (url == null || url.isEmpty()) {
                 return;
             }
-            Intent intent = new Intent(Intent.ACTION_VIEW, Uri.parse(currentSourceUrl));
+            Intent intent = new Intent(Intent.ACTION_VIEW, Uri.parse(url));
             intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
             getContext().startActivity(intent);
         } catch (Exception ex) {
-            Logger.printDebug(() -> "onSourceClicked failure", ex);
+            Logger.printDebug(() -> "openUrl failure", ex);
         }
     }
 
@@ -3908,6 +4358,11 @@ public final class LyricsPanelView extends FrameLayout
             }
             Lyrics current = lyrics;
             if (current == null) {
+                return;
+            }
+            // SpicyLyrics' terms forbid offering community syncs as a downloadable file.
+            if (LyricsMatch.isSpicyLyricsName(current.providerName())) {
+                Utils.showToastShort(str("morphe_music_lyrics_save_not_allowed"));
                 return;
             }
             TrackInfo track = LyricsManager.getInstance().getCurrentTrack();
@@ -4049,6 +4504,9 @@ public final class LyricsPanelView extends FrameLayout
                             return;
                         }
                         onlyModeState.finishRomanize();
+                        if (!LyricsAvailability.romanization()) {
+                            return;
+                        }
 
                         // The track moved on while the romanization was in flight.
                         if (hasLyricsChanged(target)) {
@@ -4074,7 +4532,7 @@ public final class LyricsPanelView extends FrameLayout
                         if (appliedRubyLanguage == null) {
                             applyRuby();
                         } else {
-                            showLyrics(activeLyrics);
+                            showLyricsAndResumeRuby(activeLyrics);
                         }
                         if (romaOk) {
                             flashButtonLabel(romanizeView,
@@ -4138,14 +4596,14 @@ public final class LyricsPanelView extends FrameLayout
             onlyModeState.commitMode(onlyModeState.resolveNarrow(false, romanizedLines != null || perWordRomaji));
             if (romanizedLines != null || perWordRomaji) {
                 applyOnlyModeState();
-                showLyrics(lyrics != null ? lyrics : current);
+                showLyricsEnsureRuby(lyrics != null ? lyrics : current);
                 flashButtonLabel(romanizeView,
                         str("morphe_music_lyrics_romanize_only"),
                         updateRomanizeLabelRunnable, 3000);
                 return;
             }
             if (hadNormalTranslate) {
-                showLyrics(lyrics != null ? lyrics : current);
+                showLyricsEnsureRuby(lyrics != null ? lyrics : current);
             }
             requestRomanizeOnly(current);
         } catch (Exception ex) {
@@ -4154,6 +4612,9 @@ public final class LyricsPanelView extends FrameLayout
     }
 
     private void requestRomanizeOnly(Lyrics current) {
+        if (!LyricsAvailability.romanization()) {
+            return;
+        }
         TrackInfo track = LyricsManager.getInstance().getCurrentTrack();
         if (track == null || current == null || onlyModeState.isRomanizeInProgress()) {
             return;
@@ -4170,7 +4631,7 @@ public final class LyricsPanelView extends FrameLayout
             onlyModeState.commitMode(onlyModeState.resolveOnly(false, Settings.LYRICS_TRANSLATE_ONLY.get()));
             applyOnlyModeState();
             updateDualPill();
-            showLyrics(lyrics != null ? lyrics : current);
+            showLyricsEnsureRuby(lyrics != null ? lyrics : current);
             updateRomanizeLabel();
             if (onlyModeState.mode() == OnlyModeState.Mode.BOTH && translatedLines == null) {
                 requestTranslateOnly(current);
@@ -4189,6 +4650,9 @@ public final class LyricsPanelView extends FrameLayout
                         return;
                     }
                     onlyModeState.finishRomanize();
+                    if (!LyricsAvailability.romanization()) {
+                        return;
+                    }
                     if (hasLyricsChanged(current)) {
                         return;
                     }
@@ -4216,7 +4680,7 @@ public final class LyricsPanelView extends FrameLayout
                             // Ruby follows the romanization, so make sure it is on for this reading.
                             applyRuby();
                         } else {
-                            showLyrics(activeLyrics);
+                            showLyricsAndResumeRuby(activeLyrics);
                         }
                         if (romaOk) {
                             flashButtonLabel(romanizeView,
@@ -4232,7 +4696,7 @@ public final class LyricsPanelView extends FrameLayout
                         // Ruby follows the romanization, so make sure it is on for this reading.
                         applyRuby();
                     } else {
-                        showLyrics(activeLyrics);
+                        showLyricsAndResumeRuby(activeLyrics);
                     }
                     if (onlyModeState.mode() == OnlyModeState.Mode.BOTH) {
                         // The other side already flagged itself, so only this one was missing.
@@ -4248,6 +4712,9 @@ public final class LyricsPanelView extends FrameLayout
     }
 
     private void requestNormalRomanize(Lyrics current, TrackInfo track) {
+        if (!LyricsAvailability.romanization()) {
+            return;
+        }
         if (restoreStashedRomanization(current)) {
             Settings.LYRICS_ROMANIZE.save(true);
             Settings.LYRICS_ROMANIZE_ONLY.save(false);
@@ -4278,6 +4745,9 @@ public final class LyricsPanelView extends FrameLayout
                         return;
                     }
                     onlyModeState.finishRomanize();
+                    if (!LyricsAvailability.romanization()) {
+                        return;
+                    }
 
                     // The track moved on while the romanization was in flight.
                     if (hasLyricsChanged(current)) {
@@ -4304,7 +4774,7 @@ public final class LyricsPanelView extends FrameLayout
                         // Ruby follows the romanization, so make sure it is on for this reading.
                         applyRuby();
                     } else {
-                        showLyrics(activeLyrics);
+                        showLyricsAndResumeRuby(activeLyrics);
                     }
                     if (romaOk) {
                         flashButtonLabel(romanizeView,
@@ -4323,6 +4793,22 @@ public final class LyricsPanelView extends FrameLayout
         }
     }
 
+    /** Shows the lyrics and, when readings were already in place, re-requests the AI ruby. */
+    private void showLyricsAndResumeRuby(Lyrics target) {
+        showLyrics(target);
+        resumeAiRubyIfNeeded(target);
+    }
+
+    /**
+     /** Shows the lyrics, rebuilding ruby when a stash restore stripped it. */
+    private void showLyricsEnsureRuby(Lyrics target) {
+        if (appliedRubyLanguage == null && !hasRubyInLyrics(target)) {
+            applyRuby();
+        } else {
+            showLyricsAndResumeRuby(target);
+        }
+    }
+
     /**
      * Shows the readings that are known right away, then asks the AI provider, if one is on,
      * for the rest.
@@ -4332,7 +4818,7 @@ public final class LyricsPanelView extends FrameLayout
     }
 
     private void applyRuby(boolean rebuild) {
-        if (rawLyrics == null) {
+        if (!LyricsAvailability.ruby() || rawLyrics == null) {
             return;
         }
         final String rubyLanguage = Settings.LYRICS_RUBY_LANGUAGE.get();
@@ -4353,6 +4839,9 @@ public final class LyricsPanelView extends FrameLayout
             if (requestId != rubyRequestId || hasLyricsChanged(local)) {
                 return;
             }
+            if (!LyricsAvailability.ruby()) {
+                return;
+            }
             if (generated != local) {
                 lyrics = generated;
                 showLyrics(generated);
@@ -4361,7 +4850,7 @@ public final class LyricsPanelView extends FrameLayout
     }
 
     private void resumeAiRubyIfNeeded(@Nullable Lyrics target) {
-        if (target == null) {
+        if (!LyricsAvailability.ruby() || target == null) {
             return;
         }
         TrackInfo track = LyricsManager.getInstance().getCurrentTrack();
@@ -4371,6 +4860,9 @@ public final class LyricsPanelView extends FrameLayout
         final int requestId = ++rubyRequestId;
         RubyGenerator.requestAi(track, target, generated -> {
             if (requestId != rubyRequestId || hasLyricsChanged(target)) {
+                return;
+            }
+            if (!LyricsAvailability.ruby()) {
                 return;
             }
             if (generated != target && !generated.lines().equals(target.lines())) {
@@ -4461,6 +4953,7 @@ public final class LyricsPanelView extends FrameLayout
             button.setVisibility(VISIBLE);
         }
         hiddenToolbarButtons.clear();
+        updateDuetSwapButtonVisibility();
     }
 
     // Also the cancel button while a run is going, so one tap has to know whether it starts or
@@ -4616,6 +5109,12 @@ public final class LyricsPanelView extends FrameLayout
 
     @Nullable
     @Override
+    public TrackInfo getCurrentTrack() {
+        return LyricsManager.getInstance().getCurrentTrack();
+    }
+
+    @Nullable
+    @Override
     public Lyrics getPendingAlignment() {
         return pendingAlignment;
     }
@@ -4633,6 +5132,8 @@ public final class LyricsPanelView extends FrameLayout
     @Override
     public void styleButton(TextView button) {
         applyButtonStyle(button, null);
+        // Sheet buttons live on a fixed dark surface, so they never follow the custom lyric ink.
+        button.setTextColor(LyricsSheetChrome.DIALOG_BUTTON_TEXT_COLOR);
     }
 
     @Override
@@ -4654,6 +5155,12 @@ public final class LyricsPanelView extends FrameLayout
     }
 
     /** A failure the app hit on its own: it still reaches the log, the toast follows the debug switch. */
+    private void toastTranslateFailed(@Nullable String reason) {
+        toastError(reason == null
+                ? str("morphe_music_lyrics_translate_failed")
+                : str("morphe_music_lyrics_translate_failed_reason", reason));
+    }
+
     @Override
     public void toastError(String message) {
         if (BaseSettings.DEBUG_TOAST_ON_ERROR.get()) {
@@ -4764,6 +5271,21 @@ public final class LyricsPanelView extends FrameLayout
         return linesContainer.getPaddingTop() > 0 ? linesContainer.getPaddingTop() : Dim.dp(48);
     }
 
+    /** {@return the lyric scroll-target anchor}; hide-played needs a lower anchor. */
+    private int getLyricFocusAnchorPx() {
+        return resolveFocusAnchorPx(scrollView.getHeight(), Settings.LYRICS_HIDE_PLAYED.get(),
+                getScrollAnchorPx(), Dim.dp(36));
+    }
+
+    /** Pure so it can be unit-tested without Android. */
+    static int resolveFocusAnchorPx(int viewportH, boolean hidePlayed, int baseAnchorPx,
+                                    int minAnchorPx) {
+        if (!hidePlayed || viewportH <= 0) {
+            return baseAnchorPx;
+        }
+        return Math.max(minAnchorPx, Math.round(viewportH * HIDE_PLAYED_ANCHOR_RATIO));
+    }
+
     /**
      * {@return how much the gaps and background vocals up to this line are about to grow or
      * shrink, which the layout has not applied yet}
@@ -4844,6 +5366,7 @@ public final class LyricsPanelView extends FrameLayout
         }
         final int viewportH = scrollView.getHeight();
         final int anchorPx = getScrollAnchorPx();
+        final int lyricAnchorPx = getLyricFocusAnchorPx();
 
         if (targetIndex == lineRows.size()) {
             if (footerContainer.getVisibility() == View.GONE || footerContainer.getHeight() <= 0) {
@@ -4879,21 +5402,21 @@ public final class LyricsPanelView extends FrameLayout
             bottom = Math.max(bottom, rowTop + (row.getHeight() > 0 ? row.getHeight() : getPrimaryChildHeight(row)));
         }
         if (top == Integer.MAX_VALUE) {
-            return clampScrollTargetY(targetRowTop + mainOffset - anchorPx);
+            return clampScrollTargetY(targetRowTop + mainOffset - lyricAnchorPx);
         }
 
         // Keep simultaneous duet pairs anchored together, while ensuring sequential 3+ line
         // overlaps or long-held upper vocals never trap the newly active primary line down low.
         int targetTop = top;
-        final int comfortH = Math.max(Dim.dp(140), Math.round((viewportH - anchorPx) * 0.45f));
+        final int comfortH = Math.max(Dim.dp(140), Math.round((viewportH - lyricAnchorPx) * 0.45f));
         if (targetRowBottom - targetTop > comfortH && comfortH > 0) {
             targetTop = Math.min(targetRowTop, Math.max(targetTop, targetRowBottom - comfortH));
         }
-        final int availableH = viewportH - anchorPx - Dim.dp(80);
+        final int availableH = viewportH - lyricAnchorPx - Dim.dp(80);
         if (bottom - targetTop > availableH && availableH > 0) {
             targetTop = Math.max(targetTop, bottom - availableH);
         }
-        return clampScrollTargetY(targetTop + mainOffset - anchorPx);
+        return clampScrollTargetY(targetTop + mainOffset - lyricAnchorPx);
     }
 
     /** {@return the row a scroll comes from: the line that was sung before, or the fallback} */
@@ -5238,6 +5761,7 @@ public final class LyricsPanelView extends FrameLayout
         sectionTags.clear();
         agentTags.clear();
         lineWordSpans.clear();
+        lineReadingSpans.clear();
         lineOriginalStarts.clear();
         lineUnsungSpans.clear();
         lineIsBackground.clear();
@@ -5326,6 +5850,11 @@ public final class LyricsPanelView extends FrameLayout
                 if (!wasActive) {
                     applyWordColors(i, 0, true);
                     applyBgWordColors(i, 0, true);
+                } else {
+                    // The line was mid-word when the jump landed. Flipping activeLine alone leaves
+                    // positionMs/allSung and the karaoke clip arrays frozen, so the last word keeps
+                    // being painted and no invalidate follows for an inactive line.
+                    clearWordHighlight(i);
                 }
                 if (tv instanceof LyricsLineView llv) {
                     llv.setActiveLine(false);
@@ -5338,7 +5867,8 @@ public final class LyricsPanelView extends FrameLayout
                 }
             }
         }
-        previousActiveSet.clear();
+        // Keep previousActiveSet so updateWordSync can normalize outgoing lines after a jump;
+        // clearing it here (as before) made the deferred clearWordHighlight path unreachable.
     }
 
     /**
@@ -5414,9 +5944,17 @@ public final class LyricsPanelView extends FrameLayout
             Set<Integer> newActiveSet = inGapBreak
                     ? Collections.emptySet()
                     : computeActiveLines(pos);
-            if (!inGapBreak && hasPendingSeek && seekState.pendingSeekMainIndex() >= 0) {
+            final int pinnedTapped = seekState.pinnedTappedMainIndex(pos, manager.isPlaying());
+            if (!inGapBreak && pinnedTapped >= 0 && pinnedTapped < retimedLyrics.size()) {
+                final long cutoffPos = Math.max(pos, retimedLyrics.get(pinnedTapped).startMs());
                 newActiveSet = new TreeSet<>(newActiveSet);
-                newActiveSet.add(seekState.pendingSeekMainIndex());
+                // A tap-to-seek pins playback at the new line's start. Retiming extends the
+                // previous line's end up to this start, so without this it stays lit alongside
+                // the tapped line while paused or while the seek settles.
+                newActiveSet.removeIf(idx -> idx != pinnedTapped
+                        && idx >= 0 && idx < retimedLyrics.size()
+                        && retimedLyrics.get(idx).actualEndTimeMs() <= cutoffPos);
+                newActiveSet.add(pinnedTapped);
             }
 
             int newPrimary;
@@ -5424,8 +5962,8 @@ public final class LyricsPanelView extends FrameLayout
                 newPrimary = -1;
             } else if (activeGi != null && pos < activeGi.nextStartMs()) {
                 newPrimary = Math.max(0, Math.min(activeGi.beforeLineIndex(), lineViews.size() - 1));
-            } else if (hasPendingSeek && seekState.pendingSeekMainIndex() >= 0) {
-                newPrimary = seekState.pendingSeekMainIndex();
+            } else if (pinnedTapped >= 0) {
+                newPrimary = pinnedTapped;
             } else if (!retimedLyrics.isEmpty() && (pos + LyricsRetiming.SCROLL_LOOK_AHEAD_MIN_MS) < retimedLyrics.get(0).startMs()) {
                 newPrimary = 0;
             } else {
@@ -5500,7 +6038,10 @@ public final class LyricsPanelView extends FrameLayout
                         scrollAnchorIntoView(targetIdx, gapBreakChanged || isSeek);
                     }
                 } else if (primaryActiveIndex >= 0 && primaryActiveIndex < lineRows.size()) {
-                    scrollAnchorIntoView(primaryActiveIndex, primaryChanged || activeSetChanged || isSeek);
+                    // Collapsed rows above the anchor move the target even without a line change.
+                    scrollAnchorIntoView(primaryActiveIndex,
+                            primaryChanged || activeSetChanged || isSeek
+                                    || Settings.LYRICS_HIDE_PLAYED.get());
                 }
                 return;
             }
@@ -5947,7 +6488,12 @@ public final class LyricsPanelView extends FrameLayout
             if (!enabled) {
                 int count = Math.min(lineWordSpans.size(), lineViews.size());
                 for (int i = 0; i < count; i++) {
-                    resetLineForWordSyncOff(i, activeIndicesSet.contains(i));
+                    final int lineIndex = i;
+                    resetLineForWordSyncOff(lineIndex, activeIndicesSet.contains(lineIndex));
+                    if (lyrics != null) {
+                        forEachBgLine(lineIndex, lyrics,
+                                bg -> resetLineForWordSyncOff(bg, activeIndicesSet.contains(lineIndex)));
+                    }
                 }
                 previousActiveSet.clear();
                 wordSyncWasEnabled = false;
@@ -5963,13 +6509,13 @@ public final class LyricsPanelView extends FrameLayout
             if (activeIndicesSet.contains(prevIdx)) {
                 continue;
             }
-            LyricsLine prevLine = (lyrics != null && prevIdx < lyrics.lines().size())
-                    ? lyrics.lines().get(prevIdx) : null;
+            // Keep the completion flash on exit; only clear lines before their start.
+            LyricsLine prevLine = (lyrics != null && prevIdx >= 0
+                    && prevIdx < lyrics.lines().size()) ? lyrics.lines().get(prevIdx) : null;
             if (prevLine != null && positionMs < prevLine.startTimeMs()) {
                 clearWordHighlight(prevIdx);
             } else {
-                applyWordColors(prevIdx, 0, true);
-                applyBgWordColors(prevIdx, 0, true);
+                applyFinishedLineHighlight(prevIdx);
             }
         }
         previousActiveSet.clear();
@@ -5982,7 +6528,7 @@ public final class LyricsPanelView extends FrameLayout
                     List<WordTiming> spans = lineWordSpans.get(activeIdx);
                     if (spans != null && !spans.isEmpty() && !llv.hasWordTimings()) {
                         int origStart = activeIdx < lineOriginalStarts.size() ? lineOriginalStarts.get(activeIdx) : 0;
-                        llv.setHighlight(spans, positionMs, false, LyricsColors.unsungWordColor(), origStart);
+                        llv.setHighlight(spans, positionMs, false, llv.effectiveUnsungWordColor(), origStart);
                     }
                 }
                 final boolean hasWords = (tv instanceof LyricsLineView llv)
@@ -5999,15 +6545,22 @@ public final class LyricsPanelView extends FrameLayout
     }
 
     private void resetLineForWordSyncOff(int line, boolean activeLine) {
-        lineViews.get(line).setTextColor(
-                activeLine ? LyricsColors.lineTextColor() : LyricsColors.unsungWordColor());
+        TextView view = lineViews.get(line);
+        int activeCol = view instanceof LyricsLineView llv
+                ? llv.effectiveLineTextColor() : LyricsColors.lineTextColor();
+        int inactiveCol = view instanceof LyricsLineView llv
+                ? llv.effectiveUnsungWordColor() : LyricsColors.unsungWordColor();
+        view.setTextColor(activeLine ? activeCol : inactiveCol);
         ForegroundColorSpan cached = line < lineUnsungSpans.size()
                 ? lineUnsungSpans.get(line) : null;
-        if (cached != null && lineViews.get(line).getText() instanceof Spannable) {
-            ((Spannable) lineViews.get(line).getText()).removeSpan(cached);
+        if (cached != null) {
+            if (lineViews.get(line).getText() instanceof Spannable s) {
+                s.removeSpan(cached);
+            }
             lineUnsungSpans.set(line, null);
         }
         if (lineViews.get(line) instanceof LyricsLineView lineView) {
+            lineView.clearWordPaintState();
             lineView.setHighlight(Collections.emptyList(), 0, false, 0, -1);
         }
     }
@@ -6045,6 +6598,12 @@ public final class LyricsPanelView extends FrameLayout
         resetBgWordColors(lineIndex);
     }
 
+    /** Marks a finished lyric as fully sung, so every visual line including wrapped ones lights. */
+    private void applyFinishedLineHighlight(int lineIndex) {
+        applyWordColors(lineIndex, 0, true);
+        applyBgWordColors(lineIndex, 0, true);
+    }
+
     private void applyWordColors(int index, long positionMs, boolean allSung) {
         if (isShareSelectionMode || index < 0 || index >= lineWordSpans.size() || index >= lineViews.size()) {
             return;
@@ -6054,7 +6613,9 @@ public final class LyricsPanelView extends FrameLayout
         int origStart = index < lineOriginalStarts.size() ? lineOriginalStarts.get(index) : 0;
         TextView lineView = lineViews.get(index);
 
-        if (positionMs == Long.MIN_VALUE && lineView.getText() instanceof Spannable) {
+        // Remove the cached unsung span when the line is fully sung (or fully cleared),
+        // not only on the Long.MIN_VALUE sentinel, so a finished line drops its opaque span.
+        if ((positionMs == Long.MIN_VALUE || allSung) && lineView.getText() instanceof Spannable) {
             ForegroundColorSpan cached = index < lineUnsungSpans.size()
                     ? lineUnsungSpans.get(index) : null;
             if (cached != null) {
@@ -6071,7 +6632,7 @@ public final class LyricsPanelView extends FrameLayout
             }
             ((LyricsLineView) lineView).setHighlight(
                     timings, positionMs, isLineSung,
-                    LyricsColors.unsungWordColor(), origStart);
+                    ((LyricsLineView) lineView).effectiveUnsungWordColor(), origStart);
         }
     }
 
@@ -6172,10 +6733,16 @@ public final class LyricsPanelView extends FrameLayout
             if (tag.getVisibility() != visibility) {
                 tag.setVisibility(visibility);
             }
-            if (tag.getParent() instanceof View tagRow
-                    && tagRow.getLayoutParams() instanceof ViewGroup.MarginLayoutParams mlp) {
-                applyTagRowMargins(mlp, i, showSection);
-                tagRow.setLayoutParams(mlp);
+            if (tag.getParent() instanceof View tagRow) {
+                // Share selection dims the row on purpose; otherwise a row left at alpha 0 by an
+                // interrupted fade would keep every label invisible despite the show-section setting.
+                if (!isShareSelectionMode) {
+                    tagRow.setAlpha(1f);
+                }
+                if (tagRow.getLayoutParams() instanceof ViewGroup.MarginLayoutParams mlp) {
+                    applyTagRowMargins(mlp, i, showSection);
+                    tagRow.setLayoutParams(mlp);
+                }
             }
         }
     }
@@ -6242,6 +6809,17 @@ public final class LyricsPanelView extends FrameLayout
                     return true;
                 },
                 true);
+
+        duetSwapView = createToolbarButton(buttonRow, true,
+                DUET_SWAP_ICON,
+                view -> onDuetSwapClicked(),
+                null,
+                true);
+        if (duetSwapView != null) {
+            duetSwapView.setContentDescription(str("morphe_music_lyrics_duet_swap"));
+        }
+        updateDuetSwapButtonVisibility();
+        updateDuetSwapButtonLook(isCurrentTrackDuetSwapped());
         normalizeButtonRowSpacing();
     }
 
@@ -6545,6 +7123,8 @@ public final class LyricsPanelView extends FrameLayout
         }
         List<LyricsLine> allLines = current.lines();
         List<Integer> selectedIndices = shareSelection.selectedIndicesInOrder();
+        final LyricsDuetColors.DuetPlan duetPlan = LyricsDuetColors.activePlanFor(
+                current, isCurrentTrackDuetSwapped());
         List<LyricsShareCardRenderer.ShareLineEntry> entries = new ArrayList<>(selectedIndices.size());
         for (int idx : selectedIndices) {
             if (idx < 0 || idx >= allLines.size()) {
@@ -6592,17 +7172,24 @@ public final class LyricsPanelView extends FrameLayout
                     Utils.isNotEmpty(bgBefore) ? bgBefore.toString() : null,
                     Utils.isNotEmpty(bgAfter) ? bgAfter.toString() : null,
                     isRight,
-                    isRtl));
+                    isRtl,
+                    line.isCentered(),
+                    duetPlan.colorForLine(idx)));
         }
         if (entries.isEmpty()) {
             return;
         }
 
+        final TrackInfo track = LyricsManager.getInstance().getCurrentTrack();
+        LyricsTextUtils.VisibleLines visible =
+                LyricsTextUtils.visibleLines(current, track, translatedLines);
+        List<String> allLyricLines = visible.source();
+        List<String> translatedLyricLines = visible.translated();
+
         shareExportInProgress = true;
         updateShareSelectionBarState();
 
         final Context panelContext = getContext();
-        final TrackInfo track = LyricsManager.getInstance().getCurrentTrack();
         final String rawTitle = LyricsManager.getInstance().getCurrentRawTitle();
         final String rawArtist = LyricsManager.getInstance().getCurrentRawArtist();
         final boolean forceCenter = Settings.isAlignmentCenter();
@@ -6630,6 +7217,8 @@ public final class LyricsPanelView extends FrameLayout
                     LyricsShareDialog.show(
                             panelContext,
                             entries,
+                            allLyricLines,
+                            translatedLyricLines,
                             track,
                             rawTitle,
                             rawArtist,
@@ -6730,8 +7319,28 @@ public final class LyricsPanelView extends FrameLayout
         }
     }
 
+    public void applyTuningSettings() {
+        // Clear any frozen word paint left by a mid-word rebuild, then rebuild with the new values.
+        for (int i = 0; i < lineViews.size(); i++) {
+            clearWordHighlight(i);
+        }
+        SpringEasing.onTuningChanged();
+        LyricsViewSupport.onTuningChanged();
+        WordAnimationUtils.onTuningChanged();
+        LyricsGlyphMaskCache.onTuningChanged();
+        if (scrollEngine != null) {
+            scrollEngine.reset();
+        }
+        applyLyricLayoutSettings();
+        if (fullscreenController != null) {
+            fullscreenController.applySetting();
+        }
+    }
+
     public void applyWordSyncSetting() {
         final boolean enabled = Settings.LYRICS_WORD_SYNC.get();
+        // Drop any in-flight async build pass so it cannot re-attach an unsung span after the clear.
+        buildGeneration.incrementAndGet();
         final int count = Math.min(lineViews.size(), lyrics == null ? 0 : lyrics.lines().size());
         if (!enabled && lyrics != null) {
             // The tick would spot the change and clear every line, but only on the frame it
@@ -6854,12 +7463,22 @@ public final class LyricsPanelView extends FrameLayout
     }
 
     public void applyDynamicBackgroundSettings() {
-        dynamicBackgroundView.setVisibility(Settings.LYRICS_DYNAMIC_BACKGROUND.get() ? VISIBLE : GONE);
+        applyBackground();
+        applyTextColorForCurrentState();
         dynamicBackgroundView.onSettingsChanged();
     }
 
     public void applyLineOverlaySettings() {
         applyLineOverlay(highlightedIndex);
+        updateLinesContainerPadding();
+        // Visible rows changed height: invalidate the cached target so the panel re-anchors.
+        followState.setLastScrollTarget(-1);
+        final int anchor = highlightedIndex >= 0 && highlightedIndex < lineRows.size()
+                ? highlightedIndex
+                : primaryActiveIndex;
+        if (anchor >= 0 && anchor < lineRows.size()) {
+            scrollAnchorIntoView(anchor, true);
+        }
     }
 
     /**
@@ -7141,7 +7760,7 @@ public final class LyricsPanelView extends FrameLayout
         LyricsViewSupport.fadeButtonColors(button,
                 active ? ACTIVE_BUTTON_BG_COLOR
                         : ResourceUtils.getColor(APP_BUTTON_BACKGROUND_COLOR, 0x1AFFFFFF),
-                active ? ThemeUtils.getAppBackgroundColor() : LyricsColors.lineTextColor());
+                active ? activeButtonForeground() : LyricsColors.lineTextColor());
     }
 
     /**
@@ -7209,15 +7828,26 @@ public final class LyricsPanelView extends FrameLayout
         }
     }
 
-    private static SpannableString buildFooterSpannable(List<String> lines) {
+    private static SpannableString buildFooterSpannable(List<String> lines,
+                                                        Consumer<String> onLinkClicked) {
         StringBuilder fullText = new StringBuilder();
         List<int[]> boldRanges = new ArrayList<>();
+        List<int[]> linkRanges = new ArrayList<>();
+        List<String> linkUrls = new ArrayList<>();
 
         for (int i = 0; i < lines.size(); i++) {
             if (i > 0) fullText.append('\n');
-            String line = lines.get(i);
+            CreditLink.Decoded decoded = CreditLink.decode(lines.get(i));
+            String line = decoded == null ? lines.get(i) : decoded.text();
             int lineStart = fullText.length();
             fullText.append(line);
+
+            if (decoded != null) {
+                linkRanges.add(new int[]{lineStart, lineStart + line.length()});
+                linkUrls.add(decoded.url());
+                continue;
+            }
+
             int colonIdx = line.indexOf(':');
             if (colonIdx < 0) colonIdx = line.indexOf('：');
             if (colonIdx >= 0 && colonIdx + 1 < line.length()) {
@@ -7234,6 +7864,21 @@ public final class LyricsPanelView extends FrameLayout
         SpannableString spannable = new SpannableString(fullText.toString());
         for (int[] range : boldRanges) {
             spannable.setSpan(new LyricsBoldSpan(), range[0], range[1], Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+        }
+        for (int i = 0; i < linkRanges.size(); i++) {
+            final int[] range = linkRanges.get(i);
+            final String url = linkUrls.get(i);
+            spannable.setSpan(new ClickableSpan() {
+                @Override
+                public void onClick(View widget) {
+                    onLinkClicked.accept(url);
+                }
+
+                @Override
+                public void updateDrawState(TextPaint ds) {
+                    ds.setUnderlineText(false);
+                }
+            }, range[0], range[1], Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
         }
         return spannable;
     }
@@ -7256,6 +7901,7 @@ public final class LyricsPanelView extends FrameLayout
             @Nullable String aiModel,
             @Nullable String localDictionary,
             @Nullable String appliedRubyLanguage,
+            @Nullable Lyrics rubyAppliedLyrics,
             Lyrics sourceLyrics,
             String cacheSignature) {
     }

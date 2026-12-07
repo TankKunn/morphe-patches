@@ -9,30 +9,20 @@ package app.morphe.patches.music.interaction.jam
 
 import app.morphe.patcher.extensions.InstructionExtensions.addInstruction
 import app.morphe.patcher.extensions.InstructionExtensions.addInstructions
-import app.morphe.patcher.extensions.InstructionExtensions.addInstructionsWithLabels
 import app.morphe.patcher.extensions.InstructionExtensions.getInstruction
-import app.morphe.patcher.extensions.InstructionExtensions.instructions
 import app.morphe.patcher.extensions.InstructionExtensions.replaceInstruction
-import app.morphe.patcher.methodCall
 import app.morphe.patcher.patch.mutableClassDefBy
 import app.morphe.patcher.util.addMethod
 import app.morphe.patcher.util.addPatchInterface
-import app.morphe.patcher.util.cloneParameters
 import app.morphe.patcher.util.getMutableMethod
 import app.morphe.patcher.util.matchAllMethodIndicesForEach
-import app.morphe.patcher.util.numberOfParameterRegistersLogical
+import app.morphe.patcher.util.registersUsed
 import app.morphe.patcher.util.proxy.mutableTypes.MutableField.Companion.toMutable
 import app.morphe.patcher.util.smali.ExternalLabel
-import app.morphe.util.findInstructionIndicesReversedOrThrow
-import app.morphe.util.indexOfFirstInstructionOrThrow
 import com.android.tools.smali.dexlib2.AccessFlags
-import com.android.tools.smali.dexlib2.Opcode
 import com.android.tools.smali.dexlib2.iface.Method
-import com.android.tools.smali.dexlib2.iface.instruction.FiveRegisterInstruction
 import com.android.tools.smali.dexlib2.iface.instruction.OneRegisterInstruction
-import com.android.tools.smali.dexlib2.iface.instruction.ReferenceInstruction
 import com.android.tools.smali.dexlib2.iface.instruction.RegisterRangeInstruction
-import com.android.tools.smali.dexlib2.iface.reference.MethodReference
 import com.android.tools.smali.dexlib2.immutable.ImmutableField
 
 private const val CLOCK = "Lapp/morphe/extension/music/patches/jam/JamClock;"
@@ -109,23 +99,14 @@ private fun installPlaybackIcon(icon: PlaybackIconAbi) {
 }
 
 private fun installClock(clock: ClockAbi) {
-    val mediaState = clock.mediaState.getMutableMethod()
-    val stateCall =
-        mediaState.indexOfFirstInstructionOrThrow(
-            methodCall(
-                "Landroid/media/session/MediaSession;->setPlaybackState(Landroid/media/session/PlaybackState;)V"
-            )
+    MediaSessionStateFingerprint.let {
+        val stateCall = it.instructionMatches.first()
+        val session = stateCall.instruction.registersUsed[0]
+        it.method.addInstructions(
+            stateCall.index + 1,
+            "invoke-static/range {v$session .. v$session}, $CLOCK->capture(Landroid/media/session/MediaSession;)V",
         )
-    val receiver =
-        when (val instruction = mediaState.instructions[stateCall]) {
-            is FiveRegisterInstruction -> instruction.registerC
-            is RegisterRangeInstruction -> instruction.startRegister
-            else -> error("Unsupported Jam MediaSession state invocation")
-        }
-    mediaState.addInstructions(
-        stateCall + 1,
-        "invoke-static/range {v$receiver .. v$receiver}, $CLOCK->capture(Landroid/media/session/MediaSession;)V",
-    )
+    }
 
     val timeBase = mutableClassDefBy(clock.timeBaseType)
     val setModel = clock.setModel.getMutableMethod()
@@ -236,7 +217,7 @@ private fun installPalette(palette: PaletteAbi) {
 
 /** Adds a static field to the extractor class that holds the last constructed instance. */
 private fun addExtractorInstanceField(extractorType: String) =
-    paletteExtractorConstructorFingerprint(extractorType).let {
+    PaletteExtractorConstructorFingerprint.let {
         val instanceField = ImmutableField(
             extractorType,
             "patch_jamInstance",
@@ -266,6 +247,9 @@ private fun installPlayback(playback: PlaybackAbi) {
             accessFlags = AccessFlags.getAccessFlagsForMethod(dispatch.accessFlags).toList(),
             parameters = dispatch.parameters(),
             smali = """
+                invoke-static {}, $JAM_UI->enabled()Z
+                move-result v0
+                if-eqz v0, :local
                 invoke-static/range {p0 .. p0}, $PLAYBACK->capture($ROUTER_ACCESS)V
                 invoke-virtual {p1}, ${playback.command.type}->toByteArray()[B
                 move-result-object v0
@@ -335,10 +319,10 @@ private fun installNowPlaying(now: NowPlayingAbi, item: QueueItemAbi) {
     )
     // Intercept the actual player/mini-player writes, including asynchronous
     // native updates. Text selection, caching and restoration live in Java.
-    nowPlayingTextWritesFingerprint(now.presenter.type).matchAllMethodIndicesForEach { index ->
-        val call = instructions[index] as ReferenceInstruction
-        val receiver = call.registerAt(0) ?: error("Missing player text receiver")
-        val text = call.registerAt(1) ?: error("Missing player text argument")
+    NowPlayingTextWritesFingerprint.matchAllMethodIndicesForEach { index ->
+        val call = getInstruction(index)
+        val receiver = call.registersUsed[0]
+        val text = call.registersUsed[1]
         val target = "$JAM_METADATA->setText(Landroid/widget/TextView;Ljava/lang/CharSequence;)V"
         replaceInstruction(
             index,
@@ -352,18 +336,11 @@ private fun installNowPlaying(now: NowPlayingAbi, item: QueueItemAbi) {
     now.queueBindings.forEach { binding ->
         val owner = mutableClassDefBy(binding.type)
         val bindingMethod = binding.entry.getMutableMethod()
-        val instructions = bindingMethod.instructions.toList()
-        bindingMethod
-            .findInstructionIndicesReversedOrThrow(methodCall(reference = binding.itemLookup))
-            .forEach { index ->
-                val result =
-                    instructions.getOrNull(index + 1) as? OneRegisterInstruction
-                        ?: error("Unable to resolve Jam queue item lookup result register")
-                require(instructions.getOrNull(index + 1)?.opcode == Opcode.MOVE_RESULT_OBJECT) {
-                    "Unable to resolve Jam queue item lookup result"
-                }
-                val register = result.registerA
-                bindingMethod.addInstructions(
+        queueBindingLookupFingerprint(binding.entry, binding.itemLookup)
+            .matchAllMethodIndicesForEach { index ->
+                // The looked-up item is read by the move-result that follows the lookup.
+                val register = getInstruction<OneRegisterInstruction>(index + 1).registerA
+                addInstructions(
                     index + 2,
                     """
                         invoke-static/range {v$register .. v$register}, $PLAYBACK->chooseItem(Ljava/lang/Object;)Ljava/lang/Object;
@@ -489,30 +466,25 @@ private fun installButton(button: ButtonAbi) {
 
 private fun Method.parameters(): List<String> = parameterTypes.map { it.toString() }
 
-@Suppress("unused")
-private fun MethodReference.parameters(): List<String> = parameterTypes.map { it.toString() }
-
 private fun installAutoplayUi(abi: AutoplayUiAbi) {
     val extension = JAM_MIRROR
     val contract = $$"Lapp/morphe/extension/music/patches/jam/JamMirror$AutoplayUi;"
     val owner = mutableClassDefBy(abi.refresh.definingClass)
-    // The method may have no free register at the visibility check.
-    val refresh = abi.refresh.getMutableMethod().cloneParameters()
-    val indexShift = refresh.numberOfParameterRegistersLogical
+    val refresh = abi.refresh.getMutableMethod()
     val name = refresh.name
     refresh.setName("patch_jamLocalAutoplayUi")
     // Participants need the native boundary even when their local radio mode hides it.
     // Skip the local visibility checks and limit, but keep the native header code and the
     // registers it reads. The wrapper below sets the mirrored suggestion count and clears
     // an empty header.
-    refresh.addInstructionsWithLabels(
-        abi.visibilityCheck + indexShift,
+    refresh.addInstructions(
+        abi.visibilityCheck,
         """
           invoke-static {}, $extension->active()Z
-          move-result p0
-          if-nez p0, :header
+          move-result t0
+          if-nez t0, :header
         """,
-        ExternalLabel("header", refresh.getInstruction(abi.setLimitIndex + indexShift + 1)),
+        ExternalLabel("header", refresh.getInstruction(abi.setLimitIndex + 1)),
     )
     owner.addMethod(
         name = name,

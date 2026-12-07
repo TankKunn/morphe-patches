@@ -1,6 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- Shared with YouTube and YT Music -->
 <!--
+    Copyright 2026 Morphe.
+    https://github.com/MorpheApp/morphe-patches
 
     Strings with new lines must be raw strings where they're wrapped in quotes and new lines are not encoded.
     Raw strings still require escaping embedded double quotes but escaping embedded single quotes is optional.
@@ -15,27 +17,25 @@
         <string name="summary_key">"First 'item' text
 Second \"item\" text"</string>
 
+    Optional <setting key>_ai_hint strings are only read by the AI settings search and are never
+    shown in the app. Use them to describe what a setting does, or the problem it fixes, in
+    everyday words that are not already in the title or summary.
+
 -->
 <resources>
   <!-- layout.theme.splashAnimationPatch -->
   <string name="morphe_splash_screen_style_title">Hasi-animazioa</string>
+  <string name="morphe_splash_screen_style_ai_hint">Appa abiaritzean agertzen den logotipo animatua</string>
   <string name="morphe_splash_screen_style_entry_1">Desaktibatuta</string>
   <string name="morphe_splash_screen_style_entry_2">Kolorea</string>
   <string name="morphe_splash_screen_style_entry_3">Morphe Kolorea</string>
   <string name="morphe_splash_screen_style_entry_4">Monokromoa</string>
   <string name="morphe_splash_screen_style_entry_5">Morphe Monokromoa</string>
-  <!-- misc.settings.settingsPatch -->
-  <string name="morphe_settings_new_indicator_days_title">Nabarmendu ezarpen berriak</string>
-  <string name="morphe_settings_new_indicator_days_summary">Eguneratze batek gehitutako ezarpen eta aukeren ondoan puntua erakusten den egun kopurua</string>
-  <string name="morphe_settings_new_indicator_days_off">Desaktibatu</string>
-  <string name="morphe_settings_new_indicator_clear_title">Markatu konfigurazio guztiak ikusitako gisa</string>
-  <string name="morphe_settings_new_indicator_clear_summary">Kendu puntua konfigurazio eta aukera berri guztietatik</string>
-  <string name="morphe_settings_new_indicator_clear_dialog_title">Konfigurazio guztiak ikusitako gisa markatu?</string>
-  <string name="morphe_settings_new_indicator_clear_dialog_message">Puntua konfigurazio eta aukera berri guztietatik kendu da. Etorkizuneko eguneratzeekin gehituzko konfigurazioak nabarmenduta egongo dira oraindik.</string>
   <!-- misc.initialization.initializationPatch -->
   <string name="morphe_restart_first_run">Berrabiarazi konfigurazioa amaitzeko</string>
   <!-- layout.branding.baseCustomBrandingPatch -->
   <string name="morphe_custom_branding_name_title">Aplikazioaren izena</string>
+  <string name="morphe_custom_branding_name_ai_hint">Abiaragilean app ikonaren azpian agertzen den izena</string>
   <!-- layout.theme.baseThemePatch -->
   <string name="morphe_theme_color_dark_title">Tema iluneko fondoa</string>
   <string name="morphe_theme_color_dark_entry_2">Beltz garbia</string>
@@ -101,6 +101,7 @@ Konfigurazio honek ez du ikonoa aldatuko kokaleku hauetan:
 
 Ikonoa leku guztietan aldatzeko, berriro patch-atu eta aldatu 'Aplikazioaren ikonoa' patch aukera"</string>
   <string name="morphe_custom_branding_notification_icon_title">Jakinarazpen ikonoa</string>
+  <string name="morphe_custom_branding_notification_icon_ai_hint">sestu-barran eta jakinarazpenetan agertzen den ikono txikia</string>
   <string name="morphe_custom_branding_notification_icon_entry_1">Aplikazioaren ikonoarekin bat etorri</string>
   <string name="morphe_custom_branding_notification_icon_entry_3">Morphe play</string>
   <!-- misc.dns.checkWatchHistoryDomainNameResolutionPatch -->
@@ -112,6 +113,7 @@ Ikonoa leku guztietan aldatzeko, berriro patch-atu eta aldatu 'Aplikazioaren iko
   <string name="morphe_spoof_video_streams_summary">"Erabiltzaile gehienentzat erreprodukzio arazoak konpontzen ditu, bideo-fluxu bateragarria eskatuz
 
 YouTube Premium erabiltzailea bazara, agian ez da ezarpen hau behar"</string>
+  <string name="morphe_spoof_video_streams_ai_hint">Bideoak ez duten erreproduzitzen, kargatzen jarraitzen duten edo buffering-ean dauden, edo erreprodukzio errorea edo \"edukia ez dago eskuragarri\" mezua erakutsi duten kasuetan konpondu</string>
   <string name="morphe_spoof_video_streams_no_clients_toast">Ezin izan da bezeroen streamik lortu</string>
   <!-- 'Default client' must use the same translation as morphe_spoof_video_streams_client_type_title -->
   <string name="morphe_spoof_video_streams_client_failing_dialog_title">Lehenetsitako bezeroak ez dabil</string>
@@ -139,6 +141,40 @@ Sakatu AD to Android System WebView irekitzeko."</string>
   <string name="morphe_spoof_video_streams_client_type_title">Bezero lehenetsia</string>
   <string name="morphe_spoof_video_streams_player_js_quack_title">Erabili QuackJS</string>
   <string name="morphe_spoof_video_streams_player_js_quack_summary">Erabili QuackJS yt-dlp-ejs-en (WebView) ordez deobfuskazioa egiteko</string>
+  <string name="morphe_spoof_video_streams_player_js_scriptlets_title">JavaScript motorraren scriptlet-ak</string>
+  <string name="morphe_spoof_video_streams_player_js_scriptlets_summary">"JavaScript kodea WebView-ren JavaScript motorrean (V8)ra executezatuko da, sehailariaren JavaScripta kargatu aurretik
+
+Motorrak behar duten bezeroen bideo-fluxuak soilik deobfuskatu egingo ditu"</string>
+  <!-- Translate only the lines that start with //, the other lines are code. -->
+  <string name="morphe_spoof_video_streams_player_js_scriptlets_failed">JavaScript motorraren scriptlet-ak huts egin dute: %s</string>
+  <string name="morphe_spoof_video_streams_website_scriptlets_title">Webgunearen orrialdeko scriptlet-ak</string>
+  <string name="morphe_spoof_video_streams_website_scriptlets_summary">"Web eta Mobile Web bezeroek streaming saioa lortzeko irekitzen duten webgune orrian exekutatzen den JavaScript kodea, orria kargatzen hasten denean
+
+Erro batzuek bezero hauen bideo streamak stopatu ditzake"</string>
+  <!-- Translate only the lines that start with //, the other lines are code. -->
+  <string name="morphe_spoof_video_streams_website_scriptlets_hint">"// Behin exekutatzen da orrian, orria kargatzen hasten denean, orriaren playeraren aurretik
+// Erro bat jakinarazten da toast baten bidez. Berraktzak aplikazioa berrifiziatu
+
+// Set a value before the player of the page reads it
+Object.defineProperty(window, 'exampleFlag', { value: false });
+
+// Wrap a function of the page, such as its network requests
+const pageFetch = window.fetch;
+window.fetch = function (input, init) {
+  return pageFetch.apply(this, arguments);
+};
+
+// Change the data the page reads
+const parse = JSON.parse;
+JSON.parse = function (text, reviver) {
+  return parse.apply(this, arguments);
+};
+
+// Run code once the page is loaded. console.error is shown in the debug log
+document.addEventListener('DOMContentLoaded', () =&gt; {
+  console.error(document.title);
+});"</string>
+  <string name="morphe_spoof_video_streams_website_scriptlets_failed">Webgune orriaren scriptletak huts egin dute: %s</string>
   <!-- Ensure this translation matches the translation of morphe_spoof_video_streams_no_clients_suggest_vr_toast -->
   <string name="morphe_spoof_video_streams_sign_in_android_vr_about_title">\'Android VR\' sarrera</string>
   <string name="morphe_spoof_video_streams_sign_in_android_vr_about_summary">\'Android VR\'-k saio bakarra eta berezia eskatzen du. Sakatu hemen jarraitzeko</string>
@@ -205,6 +241,7 @@ Saioa hasteko, sakatu beheko jarraipena"</string>
   <string name="morphe_disable_notification_media_seekbar_title">Desaktibu bilatzailea</string>
   <string name="morphe_disable_notification_media_seekbar_summary">Bilatzailea arrastatzea eragozten du blokeo-pantailan eta jakinarazpen-panelean</string>
   <string name="morphe_seek_notification_media_prev_next_title">Bilatu Aurreko eta Hurrengo botoiekin</string>
+  <string name="morphe_seek_notification_media_prev_next_ai_hint">Jakinarazpeneko eta blokeo-pantailako botoiek pista aldu beharrean, aurreratze eta atzeratze egiteko konfiguratu</string>
   <string name="morphe_seek_notification_media_prev_next_summary">Multimedia jakinarazpenaren, blokeo pantailaren eta belarriko kontrolak aldatzen ditu bideoak aldatu beharrean bilatzeko</string>
   <string name="morphe_seek_notification_media_rewind_length_title">Atzeratzeko luzera</string>
   <string name="morphe_seek_notification_media_rewind_length_summary">Aurreko botoiarekin atzeratzeko segundoak</string>
@@ -227,6 +264,7 @@ Saioa hasteko, sakatu beheko jarraipena"</string>
   <string name="morphe_force_original_audio_summary">Bideoaren jatorrizko audio-pista beti erreproduzitzen du, bertsio doblatua erabili beharrean</string>
   <!-- misc.audio.silence.skipSilencePatch -->
   <string name="morphe_skip_silence_title">Saltatu isiltasuna</string>
+  <string name="morphe_skip_silence_ai_hint">Sotua gabe duten zati isilak saltatu</string>
   <string name="morphe_skip_silence_summary">Bideo-audioko isiltasun-tarteak automatikoki saltatzen ditu</string>
   <string name="morphe_skip_silence_minimum_pause_title">Pausaren gutxieneko luzera</string>
   <string name="morphe_skip_silence_minimum_pause_summary">Luzera honetako edo luzeagoak diren pausak soilik laburtzen dira. Hurrengo bideoa hasten denean aplikatzen da</string>
@@ -284,6 +322,7 @@ AIari kode laburragoa eskatu edo kodea zatietan itsatsi."</string>
   <string name="morphe_replace_links_with_shortener_summary">Bideoek \'youtu.be\' URL formatu laburtua erabiltzera behartzen ditu</string>
   <!-- video.quality.rememberVideoQualityPatch -->
   <string name="morphe_remember_video_quality_last_selected_title">Gogoratu bideo kalitatea</string>
+  <string name="morphe_remember_video_quality_last_selected_ai_hint">Aukeratu duzun erresoluzioa mantendu appek aldatu beharrean</string>
   <string name="morphe_remember_video_quality_last_selected_summary">Eskuz hautatutako kalitatea etorkizuneko bideo guztietan aplikatzen da</string>
   <string name="morphe_remember_video_quality_last_selected_toast_title">Kalitate aldaketa jakinarazpenak</string>
   <string name="morphe_remember_video_quality_last_selected_toast_summary">Kalitate lehenetsi berri bat gordetzen denean jakinarazpen bat erakusten du</string>
@@ -338,6 +377,7 @@ Aktibatu 'Bideo-fluxuak imitatu' erreprodukzioa konpontzeko"</string>
   <string name="morphe_external_potoken_provider_expired_dialog_turn_on">Aktibatu</string>
   <!-- misc.spoof.appversion.spoofAppVersionPatch -->
   <string name="morphe_spoof_app_version_title">Aplikazio bertsioa imitatzea</string>
+  <string name="morphe_spoof_app_version_ai_hint">Apparen itxura eta diseinu zahagoa berreskuratu</string>
   <string name="morphe_spoof_app_version_summary">Zerbitzariari bertsio zahar bat erabiltzen ari zarela pentsarazten dio, interfaze zaharren ezaugarriak berreskuratzeko</string>
   <string name="morphe_spoof_app_version_user_dialog_message">"Aplikazioaren bertsioa bertsio zaharrago batean imitatuko da.
 
@@ -411,6 +451,24 @@ Ikusten ari zaren bideoaren IDa Return YouTube Dislike APIra bidaltzen da, eta z
   <string name="morphe_navigation_bar_screen_summary">Aukeratu zein botoi agertu behar diren beheko nabigazio barran</string>
   <string name="morphe_toolbar_screen_title">Tresna-barra</string>
   <string name="morphe_toolbar_screen_summary">Aukeratu zein osagai agertzen diren tresna-barran</string>
+  <!-- misc.settings.settingsPatch -->
+  <string name="morphe_settings_group_content_title">Edukia</string>
+  <string name="morphe_settings_group_playback_title">Erregengatzea</string>
+  <string name="morphe_settings_group_integrations_title">Integrazioak</string>
+  <string name="morphe_settings_group_app_title">Aplikazioa</string>
+  <string name="morphe_comments_screen_title">Komentarioak</string>
+  <string name="morphe_feed_screen_title">Feed-a</string>
+  <string name="morphe_player_screen_title">Erreprodukzioa</string>
+  <string name="morphe_video_screen_title">Bideoa</string>
+  <string name="morphe_general_title">Orokorra</string>
+  <string name="morphe_navigation_screen_title">Nabigazioa</string>
+  <string name="morphe_privacy_screen_title">Pribatutasuna &amp; estekak</string>
+  <string name="morphe_morphe_settings_screen_title">Konfigurazioa &amp; kopia</string>
+  <string name="morphe_settings_search_bar_title">Erakutsi bilaketa barra konfigurazioan</string>
+  <string name="morphe_settings_search_bar_summary">Konfigurazio pantailak bilaketa barra bat erakutsi Hizkuntza eta Guterez botoekin, konfigurazio izenaren eta bilaketa botoiaren ordez</string>
+  <string name="morphe_video_quality_category_title">Kalitatea</string>
+  <string name="morphe_video_audio_category_title">Audikoa</string>
+  <string name="morphe_video_picture_category_title">Irudia</string>
   <!-- Shared strings -->
   <string name="morphe_duration_1s">1 segundo</string>
   <string name="morphe_duration_2s">2 segundo</string>
@@ -430,14 +488,10 @@ Ikusten ari zaren bideoaren IDa Return YouTube Dislike APIra bidaltzen da, eta z
   <string name="morphe_change_start_page_entry_search">Bilaketa</string>
   <string name="morphe_change_start_page_entry_subscriptions">Harpidetzak</string>
   <string name="morphe_change_start_page_title">Hasi-orria</string>
+  <string name="morphe_change_start_page_ai_hint">Zein fitxategian edo orrialdean hasten den aplikazioa, adibidez, Hariztunetak, Arakaso edo Liburutegian</string>
   <string name="morphe_action_buttons_screen_title">Ekintza-botoiak</string>
-  <string name="morphe_comments_screen_title">Komentarioak</string>
-  <string name="morphe_feed_screen_title">Feed-a</string>
   <string name="morphe_flyout_menu_screen_title">Hegaleko menua</string>
-  <string name="morphe_general_title">Orokorra</string>
   <string name="morphe_miniplayer_screen_title">Miniplayer-a</string>
-  <string name="morphe_player_screen_title">Erreprodukzioa</string>
-  <string name="morphe_video_screen_title">Bideoa</string>
   <string name="morphe_appearance_title">Itxura</string>
   <string name="morphe_cancel">Utzi</string>
   <string name="morphe_comments_screen_summary">Aukeratu zein osagai agertu behar diren iruzkinen atalean</string>
@@ -447,6 +501,7 @@ Ikusten ari zaren bideoaren IDa Return YouTube Dislike APIra bidaltzen da, eta z
   <string name="morphe_download_force_4k_title">Force 4K deskarga eskuragarritasuna</string>
   <string name="morphe_glass_opacity_title">Beira opakutasuna</string>
   <string name="morphe_header_logo_title">Goiburuko logotipoa</string>
+  <string name="morphe_header_logo_ai_hint">Hegiaren pantailaren goiko ezkerreko txokoan dagoen logotipoa</string>
   <string name="morphe_hide_action_bar_title">Ezkutatu ekintza barra</string>
   <string name="morphe_hide_cast_button_title">Ezkutatu Cast botoia</string>
   <string name="morphe_hide_comments_button_title">Ezkutatu Iruzkinak botoia</string>

@@ -14,9 +14,14 @@
         <string name="summary_key">"First 'item' text
 Second \"item\" text"</string>
 
+    Optional <setting key>_ai_hint strings are only read by the AI settings search and are never
+    shown in the app. Use them to describe what a setting does, or the problem it fixes, in
+    everyday words that are not already in the title or summary.
+
 -->
 <resources>
   <string name="morphe_sb_enabled_title">Omogoči SponsorBlock</string>
+  <string name="morphe_sb_enabled_ai_hint">Samodejno preskoči sponzorje, uvode, zaključke in druge segmente</string>
   <string name="morphe_sb_enabled_summary">SponsorBlock je sistem, ki ga vzdržujejo uporabniki za preskakovanje nadležnih delov videoposnetkov na YouTubu</string>
   <string name="morphe_sb_voting_button_title">Pokaži gumb za glasovanje</string>
   <string name="morphe_sb_voting_button_summary">Dodaja gumb za pozitivno ali negativno oceno segmentov</string>
@@ -33,6 +38,13 @@ Second \"item\" text"</string>
   <string name="morphe_sb_toast_on_skip_duration_summary">Nastavite, za koliko časa naj ostane obvestilo za razveljavitev vidno</string>
   <string name="morphe_sb_video_length_without_segments_title">Pokaži dolžino videoposnetka brez segmentov</string>
   <string name="morphe_sb_video_length_without_segments_summary">Odšteje vse segmente iz skupne dolžine videoposnetka, prikazane na časovni vrstici</string>
+  <string name="morphe_sb_chapters_title">Prikaži poglavja SponsorBlock</string>
+  <string name="morphe_sb_chapters_entry_1">Nikoli</string>
+  <string name="morphe_sb_chapters_entry_2">Prednost daj originalnim poglavjem</string>
+  <string name="morphe_sb_chapters_entry_3">Prednost daj poglavjem SponsorBlock</string>
+  <string name="morphe_sb_chapters_entry_4">Združi z originalnimi poglavji</string>
+  <!-- Title of the list of chapters shown when the chapter title next to the video time is tapped. -->
+  <string name="morphe_sb_chapters_sheet_title">Poglavja</string>
   <string name="morphe_sb_create_segment_category_title">Ustvarjanje novih segmentov</string>
   <string name="morphe_sb_create_new_segment_title">Pokaži gumb \'Ustvari nov segment\'</string>
   <string name="morphe_sb_create_new_segment_summary">Dodaja gumb predvajalniku videoposnetka, ki omogoča oddajo novih segmentov SponsorBlock</string>
@@ -143,14 +155,17 @@ Vaš uporabniški ID je kot geslo in ga nikoli ne smete deliti"</string>
   <string name="morphe_sb_vote_failed_timeout">Ni mogoče glasovati za segment (API je potekel)</string>
   <string name="morphe_sb_vote_failed_unknown_error">Ni mogoče glasovati za segment (status: %1$s %2$s)</string>
   <string name="morphe_sb_vote_failed_forbidden">Ni mogoče glasovati za segment: %s</string>
+  <string name="morphe_sb_vote_title">Glasuj o segmentih</string>
   <string name="morphe_sb_vote_category">Spremeni kategorijo</string>
   <string name="morphe_sb_vote_no_segments">Ni segmentov za glasovanje</string>
   <!-- A segment start and end time, such as "02:10 to 03:40". -->
   <string name="morphe_sb_vote_segment_time_to_from">od %1$s do %2$s</string>
   <!-- %s is the upvotes minus the downvotes of a segment, and can be negative. -->
-  <string name="morphe_sb_vote_segment_score">Rezultat: %s</string>
+  <string name="morphe_sb_vote_segment_votes">Glasovi %s</string>
   <!-- Shown after the score of a segment that can no longer be removed by downvotes. -->
   <string name="morphe_sb_vote_segment_locked">Zaklenjeno</string>
+  <!-- Title of a SponsorBlock chapter in the voting dialog. %s is the chapter name. -->
+  <string name="morphe_sb_vote_chapter_title">Poglavje: %s</string>
   <string name="morphe_sb_new_segment_choose_category">Izberi kategorijo segmenta</string>
   <string name="morphe_sb_new_segment_disabled_category">Kategorija je onemogočena v nastavitvah. Omogoči kategorijo za oddajo</string>
   <string name="morphe_sb_new_segment_title">Nov segment SponsorBlock</string>

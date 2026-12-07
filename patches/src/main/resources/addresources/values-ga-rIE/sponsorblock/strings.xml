@@ -14,9 +14,14 @@
         <string name="summary_key">"First 'item' text
 Second \"item\" text"</string>
 
+    Optional <setting key>_ai_hint strings are only read by the AI settings search and are never
+    shown in the app. Use them to describe what a setting does, or the problem it fixes, in
+    everyday words that are not already in the title or summary.
+
 -->
 <resources>
   <string name="morphe_sb_enabled_title">Cumasaigh SponsorBlock</string>
+  <string name="morphe_sb_enabled_ai_hint">Scipeáil urraitheoirí, réamhráite, iarmhráite agus codanna eile go huathoibríoch</string>
   <string name="morphe_sb_enabled_summary">Is córas sluafhoinsithe é SponsorBlock chun codanna cráite de fhíseáin YouTube a scipeáil</string>
   <string name="morphe_sb_voting_button_title">Taispeáin an cnaipe vótála</string>
   <string name="morphe_sb_voting_button_summary">Cuireann cnaipe leis chun codanna a vótáil suas nó síos</string>
@@ -33,6 +38,13 @@ Second \"item\" text"</string>
   <string name="morphe_sb_toast_on_skip_duration_summary">Socraigh cé chomh fada is a fhanfaidh an fógra cealaithe le feiceáil</string>
   <string name="morphe_sb_video_length_without_segments_title">Taispeáin fad an fhíseáin gan deighleog</string>
   <string name="morphe_sb_video_length_without_segments_summary">Baintear na codanna uile as fad iomlán an fhíseáin a thaispeántar ar an mbarra cuardaigh</string>
+  <string name="morphe_sb_chapters_title">Taispeáin caibidlí SponsorBlock</string>
+  <string name="morphe_sb_chapters_entry_1">Ná déan riamh</string>
+  <string name="morphe_sb_chapters_entry_2">Is fearr caibidlí bunaidh</string>
+  <string name="morphe_sb_chapters_entry_3">Tabhair tosaíocht do chaibidlí SponsorBlock</string>
+  <string name="morphe_sb_chapters_entry_4">Comhcheangail leis na caibidlí bunaidh</string>
+  <!-- Title of the list of chapters shown when the chapter title next to the video time is tapped. -->
+  <string name="morphe_sb_chapters_sheet_title">Caibidlí</string>
   <string name="morphe_sb_create_segment_category_title">Deighleoga nua a chruthú</string>
   <string name="morphe_sb_create_new_segment_title">Taispeáin an cnaipe \'Cruthaigh deighleog nua\'</string>
   <string name="morphe_sb_create_new_segment_summary">Cuireann sé cnaipe leis an seinnteoir físe a ligeann duit codanna nua SponsorBlock a chur isteach</string>
@@ -143,14 +155,17 @@ Tá sé ann cheana féin"</string>
   <string name="morphe_sb_vote_failed_timeout">Ní féidir vótáil don deighleog (API am istigh)</string>
   <string name="morphe_sb_vote_failed_unknown_error">Ní féidir vótáil don mhír (stádas: %1$s %2$s)</string>
   <string name="morphe_sb_vote_failed_forbidden">Ní féidir vótáil don deighleog: %s</string>
+  <string name="morphe_sb_vote_title">Vótáil ar mhíreanna</string>
   <string name="morphe_sb_vote_category">Athraigh catagóir</string>
   <string name="morphe_sb_vote_no_segments">Níl aon chodanna ann le vótáil orthu</string>
   <!-- A segment start and end time, such as "02:10 to 03:40". -->
   <string name="morphe_sb_vote_segment_time_to_from">%1$s go %2$s</string>
   <!-- %s is the upvotes minus the downvotes of a segment, and can be negative. -->
-  <string name="morphe_sb_vote_segment_score">Scór: %s</string>
+  <string name="morphe_sb_vote_segment_votes">Vótaí %s</string>
   <!-- Shown after the score of a segment that can no longer be removed by downvotes. -->
   <string name="morphe_sb_vote_segment_locked">Faoi ghlas</string>
+  <!-- Title of a SponsorBlock chapter in the voting dialog. %s is the chapter name. -->
+  <string name="morphe_sb_vote_chapter_title">Caibidil: %s</string>
   <string name="morphe_sb_new_segment_choose_category">Roghnaigh an chatagóir deighleog</string>
   <string name="morphe_sb_new_segment_disabled_category">Tá an chatagóir díchumasaithe sna socruithe. Cumasaigh an chatagóir chun í a chur isteach.</string>
   <string name="morphe_sb_new_segment_title">Deighleog nua SponsorBlock</string>

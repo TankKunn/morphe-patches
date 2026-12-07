@@ -22,6 +22,7 @@ import android.os.Looper;
 import android.os.SystemClock;
 import android.os.VibrationEffect;
 import android.os.Vibrator;
+import android.support.v7.widget.RecyclerView;
 import android.text.TextUtils;
 import android.view.HapticFeedbackConstants;
 import android.view.MotionEvent;
@@ -58,6 +59,7 @@ import app.morphe.extension.shared.StringRef;
 import app.morphe.extension.shared.Utils;
 import app.morphe.extension.shared.innertube.utils.AuthUtils;
 import app.morphe.extension.shared.spoof.SpoofAppVersionPatch;
+import app.morphe.extension.shared.ui.ViewDirection;
 import app.morphe.extension.youtube.innertube.PlaylistEdit;
 import app.morphe.extension.shared.innertube.queue.PlaylistQueueRenderer;
 import app.morphe.extension.youtube.patches.queue.NativePlaylistQueuePatch;
@@ -65,6 +67,7 @@ import app.morphe.extension.youtube.patches.utils.FeedVideoCardsPatch;
 import app.morphe.extension.youtube.patches.utils.FlyoutUtils;
 import app.morphe.extension.youtube.patches.utils.requests.GetPlaylistItemsRequest;
 import app.morphe.extension.youtube.settings.Settings;
+import app.morphe.extension.youtube.shared.NavigationBar;
 
 /**
  * Feed video actions.
@@ -120,6 +123,8 @@ public final class FeedVideoActionsPatch {
     /** Allowed overlap of the video details and the thumbnail. */
     private static final int THUMBNAIL_OVERLAP_DP = 8;
     private static final int MENU_BUTTON_MIN_DP = 20;
+    /** The cards of a shelf that scrolls horizontally, such as the news shelf, have a menu button of 18 dp. */
+    private static final int SHELF_MENU_BUTTON_MIN_DP = 16;
     private static final int MENU_BUTTON_MAX_DP = 72;
     /**
      * The menu button is in the end part of the video: the right part, or the left part
@@ -244,12 +249,6 @@ public final class FeedVideoActionsPatch {
         return false; // Modified during patching.
     }
 
-    /** Implemented on the native browse fragment, which Android tags on its root view. */
-    public interface BrowsePage {
-        @Nullable
-        String patch_getBrowseId();
-    }
-
     /**
      * The page of the view, and not the page that was opened last, decides it,
      * as the related videos below the player are shown on top of the page they were opened from.
@@ -257,7 +256,7 @@ public final class FeedVideoActionsPatch {
     private static boolean isOnPlaylistPage(View view) {
         for (View current = view; current != null;
              current = current.getParent() instanceof View parent ? parent : null) {
-            if (current.getTag(FRAGMENT_VIEW_TAG) instanceof BrowsePage page) {
+            if (current.getTag(FRAGMENT_VIEW_TAG) instanceof NavigationBar.BrowsePage page) {
                 String browseId = page.patch_getBrowseId();
                 return browseId != null && browseId.startsWith(PLAYLIST_BROWSE_ID_PREFIX);
             }
@@ -615,11 +614,13 @@ public final class FeedVideoActionsPatch {
         rect.set(0, 0, view.getWidth(), view.getHeight());
         root.offsetDescendantRectToMyCoords(view, rect);
 
-        final int min = dp(root, MENU_BUTTON_MIN_DP);
+        final boolean shelfCard = root.getParent() instanceof View list
+                && (list.canScrollHorizontally(1) || list.canScrollHorizontally(-1));
+        final int min = dp(root, shelfCard ? SHELF_MENU_BUTTON_MIN_DP : MENU_BUTTON_MIN_DP);
         final int max = dp(root, MENU_BUTTON_MAX_DP);
         final int width = root.getWidth();
         // The channel avatar has the same size, at the start side.
-        final boolean atEndSide = root.getLayoutDirection() == View.LAYOUT_DIRECTION_RTL
+        final boolean atEndSide = ViewDirection.isRightToLeft(root)
                 ? rect.centerX() <= width * (1 - MENU_BUTTON_MIN_CENTER_X)
                 : rect.centerX() >= width * MENU_BUTTON_MIN_CENTER_X;
         if (rect.width() < min || rect.width() > max || rect.height() < min || rect.height() > max || !atEndSide) {
@@ -629,7 +630,7 @@ public final class FeedVideoActionsPatch {
             return rect.top >= width * THUMBNAIL_RATIO - dp(root, THUMBNAIL_OVERLAP_DP);
         }
         return rect.centerY() >= sideThumbnail.top && rect.centerY() <= sideThumbnail.bottom
-                && (root.getLayoutDirection() == View.LAYOUT_DIRECTION_RTL
+                && (ViewDirection.isRightToLeft(root)
                 ? rect.right <= sideThumbnail.left : rect.left >= sideThumbnail.right);
     }
 
@@ -939,7 +940,9 @@ public final class FeedVideoActionsPatch {
                     bestMatch[0] = child;
                 }
             }
-            if (child instanceof ViewGroup childGroup
+            // The buttons of a list in the card, such as the cards of a shelf, are of its items.
+            if (child instanceof ViewGroup childGroup && !(child instanceof RecyclerView)
+                    && !FeedVideoCardsPatch.isHorizontalList(child)
                     && findMenuButton(root, childGroup, learned, videoTexts, rect, bestMatch, sideThumbnail)) {
                 return true;
             }

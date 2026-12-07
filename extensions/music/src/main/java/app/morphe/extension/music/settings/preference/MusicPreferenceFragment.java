@@ -37,6 +37,8 @@ public class MusicPreferenceFragment extends ToolbarPreferenceFragment {
         super.onActivityResult(requestCode, resultCode, data);
         if (requestCode == LyricsCustomFontPreference.PICK_FONT_REQUEST_CODE) {
             LyricsCustomFontPreference.handleActivityResult(getContext(), resultCode, data);
+        } else if (requestCode == LyricsBackgroundPreference.PICK_BG_PHOTO_REQUEST_CODE) {
+            LyricsBackgroundPreference.handleActivityResult(getContext(), resultCode, data);
         }
     }
 
@@ -62,6 +64,11 @@ public class MusicPreferenceFragment extends ToolbarPreferenceFragment {
                         SharedYouTubeSettings.CUSTOM_BRANDING_ICON.key,
                         SharedYouTubeSettings.CUSTOM_BRANDING_NOTIFICATION_ICON.key,
                         SharedYouTubeSettings.CUSTOM_BRANDING_NAME.key);
+            }
+
+            // The search bar of the main screen has an About button instead.
+            if (SharedYouTubeSettings.SETTINGS_SEARCH_BAR.get()) {
+                removePreferences("morphe_about");
             }
 
             NewSettingsIndicator.markNewPreferences(preferenceScreen);

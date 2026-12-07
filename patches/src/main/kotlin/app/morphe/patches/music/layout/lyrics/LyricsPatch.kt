@@ -11,7 +11,6 @@ package app.morphe.patches.music.layout.lyrics
 import app.morphe.patcher.Fingerprint
 import app.morphe.patcher.extensions.InstructionExtensions.addInstruction
 import app.morphe.patcher.extensions.InstructionExtensions.addInstructions
-import app.morphe.patcher.extensions.InstructionExtensions.addInstructionsWithLabels
 import app.morphe.patcher.extensions.InstructionExtensions.getInstruction
 import app.morphe.patcher.fieldAccess
 import app.morphe.patcher.methodCall
@@ -77,7 +76,8 @@ private const val LYRICS_PANEL_FILTER =
 
 val lyricsPatch = patch(
     name = "Third-party lyrics",
-    description = "Adds an option to show synced lyrics with experience enhancement from 20+ providers in the lyrics panel."
+    description = "Adds synced lyrics from 20+ providers with word-sync karaoke, translation, " +
+        "romanization, ruby, fullscreen, sharing and offline dictionaries."
 ) {
     dependsOn(
         sharedExtensionPatch,
@@ -108,11 +108,21 @@ val lyricsPatch = patch(
                     "lyricsbrand",
                     ResourceGroup("drawable",
                         "morphe_lyrics_brand.xml",
-                        "morphe_share_bg_tag.xml")
+                        "morphe_share_bg_tag.xml",
+                        "morphe_share_date_tag.xml",
+                        "morphe_share_weekday_tag.xml",
+                        "morphe_share_guess_tag.xml",
+                        "morphe_share_keyword_tag.xml",
+                        "morphe_share_hook_tag.xml",
+                        "morphe_share_mood_tag.xml",
+                        "morphe_share_source_tag.xml",
+                        "morphe_share_story_tag.xml",
+                        "morphe_share_time_tag.xml")
                 )
                 copyResources(
                     "lyricsfullscreenbutton",
                     ResourceGroup("drawable",
+                        "morphe_duet_swap.xml",
                         "morphe_fullscreen_enter.xml",
                         "morphe_fullscreen_exit.xml")
                 )
@@ -203,7 +213,14 @@ val lyricsPatch = patch(
                         dependency = "morphe_music_lyrics_enabled"
                     ),
                     SwitchPreference("morphe_music_lyrics_word_sync", summary = true),
-                    SwitchPreference("morphe_music_lyrics_word_smooth_sweep", summary = true),
+                    NonInteractivePreference(
+                        key = "morphe_music_lyrics_word_animation_mode",
+                        titleKey = "morphe_music_lyrics_word_animation_mode_title",
+                        summaryKey = "morphe_music_lyrics_word_anim_smooth",
+                        tag = "app.morphe.extension.music.settings.preference.LyricsWordHighlightPreference",
+                        selectable = true,
+                        dependency = "morphe_music_lyrics_word_sync"
+                    ),
                     SwitchPreference("morphe_music_lyrics_spring_scroll", summary = true),
                     SwitchPreference("morphe_music_lyrics_relax_scroll", summary = true),
                     SwitchPreference("morphe_music_lyrics_gap_dots", summary = true),
@@ -246,8 +263,30 @@ val lyricsPatch = patch(
                     SwitchPreference("morphe_music_lyrics_tap_to_seek", summary = true),
                     SwitchPreference("morphe_music_lyrics_long_press_share_mode", summary = true),
                     SwitchPreference("morphe_music_lyrics_keep_screen_on", summary = true),
-                    SwitchPreference("morphe_music_lyrics_dynamic_background", summary = true),
-                    SwitchPreference("morphe_music_lyrics_dynamic_background_animated", summary = true),
+                    NonInteractivePreference(
+                        key = "morphe_music_lyrics_panel_bg_mode",
+                        titleKey = "morphe_music_lyrics_panel_bg_title",
+                        summaryKey = "morphe_music_lyrics_panel_bg_summary",
+                        tag = "app.morphe.extension.music.settings.preference.LyricsBackgroundPreference",
+                        selectable = true,
+                        dependency = "morphe_music_lyrics_enabled"
+                    ),
+                    NonInteractivePreference(
+                        key = "morphe_music_lyrics_text_color_slot",
+                        titleKey = "morphe_music_lyrics_text_color_title",
+                        summaryKey = "morphe_music_lyrics_text_color_summary",
+                        tag = "app.morphe.extension.music.settings.preference.LyricsTextColorPreference",
+                        selectable = true,
+                        dependency = "morphe_music_lyrics_enabled"
+                    ),
+                    NonInteractivePreference(
+                        key = "morphe_music_lyrics_duet_colors_enabled",
+                        titleKey = "morphe_music_lyrics_duet_colors_title",
+                        summaryKey = "morphe_music_lyrics_duet_colors_summary",
+                        tag = "app.morphe.extension.music.settings.preference.LyricsDuetColorsPreference",
+                        selectable = true,
+                        dependency = "morphe_music_lyrics_enabled"
+                    ),
                     SwitchPreference("morphe_music_lyrics_show_copy_button", summary = true),
                     SwitchPreference("morphe_music_lyrics_show_refresh_button", summary = true),
                     SwitchPreference("morphe_music_lyrics_show_translate_button", summary = true),
@@ -319,6 +358,42 @@ val lyricsPatch = patch(
                         key = "morphe_music_lyrics_credit_line_regex",
                         inputType = InputType.TEXT_MULTI_LINE
                     )
+                )
+            ),
+            PreferenceCategory(
+                key = "morphe_music_lyrics_section_cards_and_fullscreen",
+                sorting = Sorting.UNSORTED,
+                preferences = setOf(
+                    SwitchPreference(
+                        key = "morphe_music_lyrics_share_use_ai",
+                        summary = true,
+                        tag = "app.morphe.extension.music.settings.preference.LyricsAiPromptPreference"
+                    ),
+                    SwitchPreference("morphe_music_lyrics_fullscreen_landscape_cover", summary = true),
+                    NonInteractivePreference(
+                        key = "morphe_music_lyrics_word_cloud_stopwords",
+                        titleKey = "morphe_music_lyrics_word_cloud_stopwords_title",
+                        summaryKey = "morphe_music_lyrics_word_cloud_stopwords_summary",
+                        tag = "app.morphe.extension.music.settings.preference.LyricsWordCloudStopwordsPreference",
+                        selectable = true,
+                        dependency = "morphe_music_lyrics_enabled"
+                    ),
+                    NonInteractivePreference(
+                        key = "morphe_music_lyrics_word_cloud_proper_nouns",
+                        titleKey = "morphe_music_lyrics_word_cloud_proper_nouns_title",
+                        summaryKey = "morphe_music_lyrics_word_cloud_proper_nouns_summary",
+                        tag = "app.morphe.extension.music.settings.preference.LyricsWordCloudProperNounsPreference",
+                        selectable = true,
+                        dependency = "morphe_music_lyrics_enabled"
+                    ),
+                    NonInteractivePreference(
+                        key = "morphe_music_lyrics_cover_style_params",
+                        titleKey = "morphe_music_lyrics_cover_style_params_title",
+                        summaryKey = "morphe_music_lyrics_cover_style_params_summary",
+                        tag = "app.morphe.extension.music.settings.preference.LyricsCoverStyleParamsPreference",
+                        selectable = true,
+                        dependency = "morphe_music_lyrics_enabled"
+                    ),
                 )
             ),
             screenInfoPreferenceCategory(
@@ -514,7 +589,7 @@ val lyricsPatch = patch(
                 "invoke-virtual"
             }
 
-            GetPanelIdentifierFingerprint.method.addInstructionsWithLabels(
+            GetPanelIdentifierFingerprint.method.addInstructions(
                 0,
                 """
                     check-cast p0, $engagementPanelType

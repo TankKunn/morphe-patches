@@ -112,14 +112,7 @@ public final class PlaylistRoutes {
      * The urls that report the playback of a video, which add the video to the watch history.
      */
     public static final Route.CompiledRoute GET_PLAYBACK_TRACKING = new Route(
-            Route.Method.POST, "player?fields=playbackTracking&prettyPrint=false"
-    ).compile();
-
-    /**
-     * The engagement panels of the watch page of a video, such as the comments panel, as proto.
-     */
-    public static final Route.CompiledRoute GET_ENGAGEMENT_PANELS = new Route(
-            Route.Method.POST, "next?fields=engagementPanels&alt=proto"
+            Route.Method.POST, "player?fields=playbackTracking,videoDetails.lengthSeconds&prettyPrint=false"
     ).compile();
 
     private PlaylistRoutes() {

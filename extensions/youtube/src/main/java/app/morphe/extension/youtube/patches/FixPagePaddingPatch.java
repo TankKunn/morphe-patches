@@ -10,6 +10,7 @@ package app.morphe.extension.youtube.patches;
 import android.app.Activity;
 import android.os.Build;
 import android.view.View;
+import android.view.ViewGroup;
 import android.view.ViewParent;
 import android.view.WindowInsets;
 
@@ -47,10 +48,15 @@ public final class FixPagePaddingPatch {
      * and the panels of the watch page with a text field, such as the Ask panel, rely on the margin
      * to stay above the keyboard. A panel shown above the page instead keeps its text field above
      * the keyboard with its own padding, and the margin would raise it twice and hide the keyboard.
+     * <p>
+     * The original margin is also kept while the page hides the navigation bar, such as a conversation
+     * of the direct messages, as there is no navigation bar to keep behind the keyboard, and the text
+     * fields at the bottom of such a page rely on the margin to stay above the keyboard.
+     * Except for the text fields of a panel shown above the page, as above.
      *
      * @param original The keyboard height the app computed for the margin.
-     * @return 0 to keep the layout at the bottom, or the keyboard height if the watch page
-     *         or the legacy miniplayer is shown.
+     * @return 0 to keep the layout at the bottom, or the keyboard height if the watch page,
+     *         a page without the navigation bar or the legacy miniplayer is shown.
      */
     public static int getKeyboardMargin(int original) {
         try {
@@ -59,10 +65,20 @@ public final class FixPagePaddingPatch {
                 return original;
             }
 
+            // The page hides the navigation bar itself, while the Hide navigation bar setting
+            // hides the layout that holds it.
+            Activity activity = Utils.getActivity();
+            View navigationBar = activity == null || NavigationBarPatch.PIVOT_BAR == 0
+                    ? null
+                    : activity.findViewById(NavigationBarPatch.PIVOT_BAR);
+            if (navigationBar != null && navigationBar.getVisibility() == View.GONE
+                    && !isFocusInAppEngagementPanel()) {
+                return original;
+            }
+
             if (playerType == PlayerType.WATCH_WHILE_MINIMIZED
                     && !MiniplayerPatch.getCurrentMiniplayerType().isModern()
                     && Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-                Activity activity = Utils.getActivity();
                 WindowInsets insets = activity == null
                         ? null
                         : activity.getWindow().getDecorView().getRootWindowInsets();
@@ -105,12 +121,26 @@ public final class FixPagePaddingPatch {
      * At the same time, the page layout margin may also account for the keyboard, or the list
      * cannot scroll, causing the top items (such as the watch history search bar and shelf)
      * to be squished and hidden. The keyboard height is removed from the bottom padding.
+     * <p>
+     * A list with a bottom padding does not clip its items to the padding, so they are drawn behind
+     * the navigation bar, as the app does when it sets the padding of the list from its edges.
+     * The app clips the items when that padding is none, and then sets the bottom padding of a list laid out
+     * behind the navigation bar without changing the clipping, such as after closing the comments
+     * and the player, so the items stopped above the navigation bar, and the page showed behind it.
      *
      * @param view The RecyclerView of the feed/browse list.
      * @param bottomPadding The computed bottom padding before adjustment.
      * @return The adjusted bottom padding with keyboard height subtracted if applicable.
      */
     public static int getAdjustedFeedListBottomPadding(View view, int bottomPadding) {
+        final int adjustedPadding = getFeedListBottomPaddingWithoutKeyboard(view, bottomPadding);
+        if (adjustedPadding > 0 && view instanceof ViewGroup list && list.getClipToPadding()) {
+            list.setClipToPadding(false);
+        }
+        return adjustedPadding;
+    }
+
+    private static int getFeedListBottomPaddingWithoutKeyboard(View view, int bottomPadding) {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) {
             return bottomPadding;
         }

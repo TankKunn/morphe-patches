@@ -19,6 +19,7 @@ import android.app.Activity;
 import android.content.Context;
 import android.content.SharedPreferences;
 import android.graphics.Color;
+import android.graphics.Typeface;
 import android.graphics.drawable.Drawable;
 import android.graphics.drawable.GradientDrawable;
 import android.os.Build;
@@ -26,9 +27,11 @@ import android.preference.Preference;
 import android.preference.PreferenceCategory;
 import android.preference.PreferenceGroup;
 import android.preference.PreferenceScreen;
+import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.MenuItem;
 import android.view.View;
+import android.view.ViewGroup;
 import android.view.Window;
 import android.view.WindowInsets;
 import android.view.WindowManager;
@@ -38,6 +41,7 @@ import android.widget.EditText;
 import android.widget.FrameLayout;
 import android.widget.ListView;
 import android.widget.SearchView;
+import android.widget.TextView;
 import android.widget.Toolbar;
 import android.window.OnBackInvokedCallback;
 import android.window.OnBackInvokedDispatcher;
@@ -59,14 +63,18 @@ import app.morphe.extension.shared.Logger;
 import app.morphe.extension.shared.ResourceType;
 import app.morphe.extension.shared.ResourceUtils;
 import app.morphe.extension.shared.Utils;
-import app.morphe.extension.shared.settings.AppLanguage;
+import app.morphe.extension.shared.patches.SettingsNamePatch;
 import app.morphe.extension.shared.settings.BaseSettings;
 import app.morphe.extension.shared.settings.Setting;
+import app.morphe.extension.shared.settings.preference.AbstractPreferenceFragment;
 import app.morphe.extension.shared.settings.preference.NewIndicatorSpan;
 import app.morphe.extension.shared.settings.preference.NoTitlePreferenceCategory;
+import app.morphe.extension.shared.settings.preference.SettingsGroupCategory;
 import app.morphe.extension.shared.settings.preference.ToolbarButtons;
+import app.morphe.extension.shared.settings.preference.about.MorpheAboutPreference;
 import app.morphe.extension.shared.theme.ThemeUtils;
 import app.morphe.extension.shared.ui.Dim;
+import app.morphe.extension.shared.ui.LanguageDirection;
 
 /**
  * Abstract controller for managing the overlay search view in Morphe settings.
@@ -87,17 +95,32 @@ public abstract class BaseSearchViewController {
     protected final Map<String, BaseSearchResultItem> keyToSearchItem;
     protected final Toolbar toolbar;
     protected MenuItem searchMenuItem;
+    /**
+     * Toolbar buttons next to the search button, hidden while searching.
+     */
+    protected final List<MenuItem> otherMenuItems = new ArrayList<>();
     protected FrameLayout overlayContainer;
     protected final FrameLayout searchContainer;
     protected Object nativeBackCallback;
     protected final SearchHistoryManager searchHistoryManager;
     protected SearchView searchView;
+    protected EditText searchEditText;
 
     /**
      * The query the result rows highlight, or null when nothing is being searched.
      */
     @Nullable
     protected Pattern currentQueryPattern;
+
+    @Nullable
+    protected SearchAssistant searchAssistant;
+    /**
+     * Rows of the search assistant, shown above the search results while the query is
+     * {@link #assistantRowsQuery}.
+     */
+    private List<SearchAssistant.Row> assistantRows = Collections.emptyList();
+    @Nullable
+    private String assistantRowsQuery;
 
     /**
      * Result rows read the preferences when they are bound, so any preference that updates itself
@@ -154,6 +177,10 @@ public abstract class BaseSearchViewController {
         });
         setupToolbarMenu();
         setupListeners();
+
+        if (useWideSearchBar()) {
+            showIdleSearchBar();
+        }
     }
 
     /**
@@ -162,7 +189,7 @@ public abstract class BaseSearchViewController {
     private void initializeSearchView() {
         // Retrieve SearchView from XML.
         searchView = searchContainer.findViewById(ID_MORPHE_SEARCH_VIEW);
-        EditText searchEditText = searchView.findViewById(ResourceUtils.getIdentifierOrThrow(
+        searchEditText = searchView.findViewById(ResourceUtils.getIdentifierOrThrow(
                 null, "android:id/search_src_text"));
         // Disable fullscreen keyboard mode.
         searchEditText.setImeOptions(searchEditText.getImeOptions() | EditorInfo.IME_FLAG_NO_EXTRACT_UI);
@@ -174,15 +201,22 @@ public abstract class BaseSearchViewController {
         // Set text size.
         searchEditText.setTextSize(16);
 
+        if (useWideSearchBar()) {
+            // A search icon at the start, like the search bar of YouTube.
+            // The icon of the search view itself is not shown with a search view that is never iconified.
+            Drawable searchIcon = getSearchIconDrawable();
+            searchIcon.setBounds(0, 0, Dim.dp20, Dim.dp20);
+            searchEditText.setCompoundDrawablesRelative(searchIcon, null, null, null);
+            searchEditText.setCompoundDrawablePadding(Dim.dp8);
+        }
+
         // Set cursor color.
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             setCursorColor(searchEditText);
         }
 
-        // Configure RTL support based on app language.
-        AppLanguage appLanguage = BaseSettings.MORPHE_LANGUAGE.get();
-        if (Utils.isRightToLeftLocale(appLanguage.getLocale())) {
-            searchView.setTextDirection(View.TEXT_DIRECTION_RTL);
+        if (LanguageDirection.isRightToLeft()) {
+            LanguageDirection.apply(searchView);
             searchView.setTextAlignment(View.TEXT_ALIGNMENT_INHERIT);
         }
     }
@@ -262,6 +296,7 @@ public abstract class BaseSearchViewController {
     protected boolean shouldIncludePreference(Preference preference, int currentDepth, int includeDepth) {
         return includeDepth <= currentDepth
                 && !(preference instanceof PreferenceCategory)
+                && !(preference instanceof NoTitlePreferenceCategory)
                 && !(preference instanceof PreferenceScreen);
     }
 
@@ -275,6 +310,81 @@ public abstract class BaseSearchViewController {
                         openSearch();
                     }
                 });
+
+        if (showLanguageAndAboutButtons()) {
+            otherMenuItems.add(ToolbarButtons.addToolbarButton(toolbar,
+                    "morphe_settings_language", str("morphe_language_title"), this::showLanguageDialog));
+            otherMenuItems.add(ToolbarButtons.addToolbarButton(toolbar,
+                    ToolbarButtons.APP_INFO_ICON, ToolbarButtons.APP_INFO_ICON_BOLD,
+                    str("morphe_about_screen_title"), this::showAboutDialog));
+        }
+    }
+
+    /**
+     * @return If the main screen shows the search field in place of the title, instead of a search button.
+     */
+    protected boolean useWideSearchBar() {
+        return false;
+    }
+
+    /**
+     * Shows the search field without searching, with the settings name as the hint.
+     * Tapping it starts the search.
+     */
+    private void showIdleSearchBar() {
+        searchMenuItem.setVisible(false);
+        toolbar.setTitle("");
+        searchView.setQueryHint(SettingsNamePatch.getSettingsName());
+        // The hint is only the settings name, so TalkBack gets a label that says what tapping does.
+        searchEditText.setContentDescription(str("morphe_settings_search_idle_description"));
+        // Not focusable, so the keyboard does not open with the settings.
+        searchEditText.setFocusable(false);
+        searchEditText.setOnClickListener(v -> {
+            if (!isSearchActive) {
+                openSearch();
+            }
+        });
+        // The buttons next to the field stay visible while not searching.
+        setSearchViewEndMargin(Dim.dp8 + otherMenuItems.size() * Dim.dp48);
+        searchContainer.setVisibility(View.VISIBLE);
+    }
+
+    private void setSearchViewEndMargin(int margin) {
+        ViewGroup.MarginLayoutParams params = (ViewGroup.MarginLayoutParams) searchView.getLayoutParams();
+        params.setMarginEnd(margin);
+        searchView.setLayoutParams(params);
+    }
+
+    /**
+     * @return If the toolbar has buttons to change the Morphe language and to show the About dialog.
+     *         The app must include the icon of the About button.
+     */
+    protected boolean showLanguageAndAboutButtons() {
+        return false;
+    }
+
+    private void showLanguageDialog() {
+        try {
+            // The language preference handles the confirmation and the restart.
+            PreferenceScreen screen = fragment.getPreferenceScreenForSearch();
+            Preference language = screen == null
+                    ? null
+                    : screen.findPreference(BaseSettings.MORPHE_LANGUAGE.key);
+            if (language != null) {
+                AbstractPreferenceFragment.performClick(language, screen);
+            }
+        } catch (Exception ex) {
+            Logger.printException(() -> "showLanguageDialog failure", ex);
+        }
+    }
+
+    private void showAboutDialog() {
+        try {
+            MorpheAboutPreference about = new MorpheAboutPreference(activity);
+            about.getOnPreferenceClickListener().onPreferenceClick(about);
+        } catch (Exception ex) {
+            Logger.printException(() -> "showAboutDialog failure", ex);
+        }
     }
 
     /**
@@ -288,6 +398,9 @@ public abstract class BaseSearchViewController {
                     String queryTrimmed = query.trim();
                     if (!queryTrimmed.isEmpty()) {
                         searchHistoryManager.saveSearchQuery(queryTrimmed);
+                    }
+                    if (searchAssistant != null && isSearchActive) {
+                        searchAssistant.onQueryChanged(queryTrimmed, true);
                     }
                 } catch (Exception ex) {
                     Logger.printException(() -> "onQueryTextSubmit failure", ex);
@@ -306,6 +419,9 @@ public abstract class BaseSearchViewController {
                         return true;
                     }
 
+                    if (!trimmedText.equals(assistantRowsQuery)) {
+                        clearAssistantRows();
+                    }
                     if (trimmedText.isEmpty()) {
                         // If empty query: show history.
                         hideSearchResults();
@@ -314,6 +430,9 @@ public abstract class BaseSearchViewController {
                         // If it has search text: hide history and show search results.
                         hideSearchHistory();
                         filterAndShowResults(newText);
+                    }
+                    if (searchAssistant != null) {
+                        searchAssistant.onQueryChanged(trimmedText, false);
                     }
                 } catch (Exception ex) {
                     Logger.printException(() -> "onQueryTextChange failure", ex);
@@ -400,7 +519,8 @@ public abstract class BaseSearchViewController {
                 List<String> newKeys = new ArrayList<>(parentKeys);
 
                 // Append the group title to the path and save key for navigation.
-                if (!(preference instanceof NoTitlePreferenceCategory)) {
+                if (!(preference instanceof NoTitlePreferenceCategory)
+                        && !(preference instanceof SettingsGroupCategory)) {
                     CharSequence title = NewIndicatorSpan.removeFrom(preference.getTitle());
                     if (Utils.isNotEmpty(title)) {
                         newPath = Utils.isEmpty(parentPath)
@@ -432,12 +552,20 @@ public abstract class BaseSearchViewController {
         String queryLower = Utils.normalizeTextToLowercase(query);
         currentQueryPattern = Pattern.compile(Pattern.quote(queryLower), Pattern.CASE_INSENSITIVE);
 
+        // Settings the assistant shows are not repeated in the results.
+        Set<BaseSearchResultItem> assistantItems = new HashSet<>();
+        for (SearchAssistant.Row row : assistantRows) {
+            if (row.item != null) {
+                assistantItems.add(row.item);
+            }
+        }
+
         // Collect matched items first.
         List<BaseSearchResultItem> matched = new ArrayList<>();
         int matchCount = 0;
         for (BaseSearchResultItem item : allSearchItems) {
             if (matchCount >= MAX_SEARCH_RESULTS) break; // Stop after collecting max results.
-            if (item.matchesQuery(queryLower)) {
+            if (item.matchesQuery(queryLower) && !assistantItems.contains(item)) {
                 matched.add(item);
                 matchCount++;
             }
@@ -454,7 +582,7 @@ public abstract class BaseSearchViewController {
                     for (Setting<?> parentSetting : parentSettings) {
                         BaseSearchResultItem parentItem = keyToSearchItem.get(parentSetting.key);
                         if (parentItem != null && !addedParentKeys.contains(parentSetting.key)) {
-                            if (!parentItem.matchesQuery(queryLower)) {
+                            if (!parentItem.matchesQuery(queryLower) && !assistantItems.contains(parentItem)) {
                                 filteredSearchItems.add(parentItem);
                             }
                             addedParentKeys.add(parentSetting.key);
@@ -483,6 +611,7 @@ public abstract class BaseSearchViewController {
             filteredSearchItems.clear();
             filteredSearchItems.addAll(displayItems);
         }
+        addAssistantRows(!assistantItems.isEmpty());
         // Show "No results found" if search results are empty.
         if (filteredSearchItems.isEmpty()) {
             Preference noResultsPreference = new Preference(activity);
@@ -499,11 +628,100 @@ public abstract class BaseSearchViewController {
     }
 
     /**
+     * Puts the rows of the search assistant above the search results. Each setting gets the path
+     * heading the search results have, unless the setting before it has the same path.
+     *
+     * @param hasAssistantSettings If any assistant row is a setting.
+     */
+    private void addAssistantRows(boolean hasAssistantSettings) {
+        if (assistantRows.isEmpty()) {
+            return;
+        }
+        List<BaseSearchResultItem> rows = new ArrayList<>(2 * assistantRows.size() + 1);
+        String currentPath = null;
+        for (SearchAssistant.Row row : assistantRows) {
+            if (row.view != null) {
+                rows.add(new BaseSearchResultItem.ViewItem(row.view));
+                currentPath = null;
+                continue;
+            }
+            BaseSearchResultItem item = row.item;
+            if (item == null) {
+                continue;
+            }
+            if (!item.navigationPath.isEmpty() && !item.navigationPath.equals(currentPath)) {
+                rows.add(new BaseSearchResultItem.GroupHeaderItem(item.navigationPath, item.navigationKeys));
+            }
+            currentPath = item.navigationPath;
+            rows.add(item);
+        }
+        if (hasAssistantSettings && !filteredSearchItems.isEmpty()) {
+            rows.add(new BaseSearchResultItem.ViewItem(
+                    createSectionHeader(str("morphe_settings_search_more_results"))));
+        }
+        filteredSearchItems.addAll(0, rows);
+    }
+
+    private View createSectionHeader(String text) {
+        TextView view = new TextView(activity);
+        view.setText(text);
+        view.setPadding(Dim.dp16, Dim.dp16, Dim.dp16, Dim.dp4);
+        ThemeUtils.setThemeTextStyle(view, android.R.attr.textAppearanceSmall,
+                android.R.attr.textColorSecondary);
+        view.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
+        view.setTypeface(view.getTypeface(), Typeface.BOLD);
+        return view;
+    }
+
+    private void clearAssistantRows() {
+        assistantRows = Collections.emptyList();
+        assistantRowsQuery = null;
+    }
+
+    /**
+     * @param assistant Adds its results above the search results, or null for none.
+     */
+    public void setSearchAssistant(@Nullable SearchAssistant assistant) {
+        searchAssistant = assistant;
+    }
+
+    /**
+     * @return The trimmed text of the search field.
+     */
+    public String getCurrentQuery() {
+        CharSequence query = searchView.getQuery();
+        return query != null ? query.toString().trim() : "";
+    }
+
+    /**
+     * Shows rows of the search assistant above the search results, replacing any shown before.
+     *
+     * @param query The query the rows are for. They are dropped if the query changed since.
+     * @param rows  Empty to show only the search results.
+     */
+    public void showAssistantRows(String query, List<SearchAssistant.Row> rows) {
+        if (!isSearchActive || !query.equals(getCurrentQuery())) {
+            return;
+        }
+        assistantRows = new ArrayList<>(rows);
+        assistantRowsQuery = query;
+        if (!query.isEmpty()) {
+            filterAndShowResults(query);
+        }
+    }
+
+    /**
      * Opens the search interface by showing the search view and hiding the menu item.
      * Configures the UI for search mode, shows the keyboard, and displays search suggestions.
      */
     protected void openSearch() {
         isSearchActive = true;
+        if (useWideSearchBar()) {
+            searchEditText.setFocusableInTouchMode(true);
+            searchView.setQueryHint(str("morphe_settings_search_hint"));
+            searchEditText.setContentDescription(null);
+            setSearchViewEndMargin(Dim.dp8);
+        }
         Setting.preferences.preferences.registerOnSharedPreferenceChangeListener(preferenceChangeListener);
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && nativeBackCallback == null) {
@@ -511,6 +729,9 @@ public abstract class BaseSearchViewController {
         }
 
         searchMenuItem.setVisible(false);
+        for (MenuItem item : otherMenuItems) {
+            item.setVisible(false);
+        }
         toolbar.setTitle("");
         searchContainer.setVisibility(View.VISIBLE);
         searchView.requestFocus();
@@ -529,6 +750,10 @@ public abstract class BaseSearchViewController {
     public void closeSearch() {
         isSearchActive = false;
         isShowingSearchHistory = false;
+        clearAssistantRows();
+        if (searchAssistant != null) {
+            searchAssistant.onSearchClosed();
+        }
         Setting.preferences.preferences.unregisterOnSharedPreferenceChangeListener(preferenceChangeListener);
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && nativeBackCallback != null) {
@@ -543,6 +768,9 @@ public abstract class BaseSearchViewController {
 
         searchContainer.setVisibility(View.GONE);
         searchMenuItem.setVisible(true);
+        for (MenuItem item : otherMenuItems) {
+            item.setVisible(true);
+        }
         toolbar.setTitle(originalTitle);
         searchView.setQuery("", false);
         // Hide keyboard and reset soft input mode.
@@ -551,13 +779,22 @@ public abstract class BaseSearchViewController {
         currentQueryPattern = null;
 
         searchResultsAdapter.notifyDataSetChanged();
+
+        if (useWideSearchBar()) {
+            searchView.clearFocus();
+            showIdleSearchBar();
+        }
     }
 
     /**
      * Shows the search history if enabled.
      */
     protected void showSearchHistory() {
-        if (searchHistoryManager.isSearchHistoryEnabled()) {
+        View assistantHeader = searchAssistant != null
+                ? searchAssistant.getHistoryHeaderView()
+                : null;
+        searchHistoryManager.setHeaderView(assistantHeader);
+        if (searchHistoryManager.isSearchHistoryEnabled() || assistantHeader != null) {
             overlayContainer.setVisibility(View.VISIBLE);
             searchHistoryManager.showSearchHistory();
             isShowingSearchHistory = true;
@@ -593,6 +830,14 @@ public abstract class BaseSearchViewController {
         if (isSearchActive && !isShowingSearchHistory) {
             searchResultsAdapter.notifyDataSetChanged();
         }
+    }
+
+    public List<BaseSearchResultItem> getSearchItems() {
+        return Collections.unmodifiableList(allSearchItems);
+    }
+
+    public BasePreferenceFragment getFragment() {
+        return fragment;
     }
 
     @Nullable

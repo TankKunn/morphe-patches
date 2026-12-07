@@ -97,16 +97,12 @@ public final class GlassNavigationBarTopTabs {
     /**
      * Content below the top bar. Composes nothing there while the tabs are in the top bar row.
      */
-    private static final class BelowContent implements Function2<Object, Object, Object> {
-        private final Function2<Object, Object, Object> original;
-
-        private BelowContent(Function2<Object, Object, Object> original) {
-            this.original = original;
-        }
+    private record BelowContent(
+            Function2<Object, Object, Object> original) implements Function2<Object, Object, Object> {
 
         @Override
         public Object invoke(Object composer, Object changed) {
-            if (isActive() && !composingInRow) {
+            if (ENABLED && !composingInRow) {
                 return null;
             }
 
@@ -120,6 +116,9 @@ public final class GlassNavigationBarTopTabs {
      */
     private static final float TABS_WEIGHT = 1000;
     private static final float HEADER_HEIGHT_DP = 8;
+    private static final float TABLET_TAB_BAR_EXTRA_HEIGHT_DP = 8;
+    private static final float TABLET_TABS_MAX_WIDTH_DP = 420;
+    private static final float DEFAULT_RAIL_WIDTH_DP = 96;
     private static final float CAPSULE_MARGIN_DP = 4;
     private static final float TOP_BAR_GLASS_GAP_DP = 8;
     private static final float DEFAULT_TOP_BAR_BUTTON_DIAMETER_DP = 48;
@@ -159,8 +158,6 @@ public final class GlassNavigationBarTopTabs {
     private static WeakReference<BelowContent> belowContentRef;
     @Nullable
     private static WeakReference<Object> pagerRef;
-    @Nullable
-    private static WeakReference<Modifier> replacedModifierRef;
     /**
      * Weight and capsule modifier of the tab bar. Created once.
      */
@@ -180,19 +177,15 @@ public final class GlassNavigationBarTopTabs {
     private GlassNavigationBarTopTabs() {
     }
 
-    private static boolean isActive() {
-        return ENABLED && GlassNavigationBarPatch.isSearchButtonActive();
-    }
-
     private static boolean isCapsuleActive() {
-        return isActive() && GLASS_TABS;
+        return ENABLED && GLASS_TABS;
     }
 
     /**
      * @return If the tabs are currently shown in the top bar row.
      */
     static boolean isShown() {
-        return isActive() && tabsInRow;
+        return ENABLED && tabsInRow;
     }
 
     /**
@@ -220,11 +213,11 @@ public final class GlassNavigationBarTopTabs {
      */
     static void onFeedsChanged() {
         final MutableState change = FEED_CHANGE;
-        if (change == null || !isActive()) {
+        if (change == null || !ENABLED) {
             return;
         }
 
-        // Feeds are added while they are composed, so the state is changed afterwards.
+        // Feeds are added while they are composed, so the state is changed afterward.
         Utils.runOnMainThread(() -> {
             try {
                 change.patch_setValue(++feedChangeCount);
@@ -250,10 +243,6 @@ public final class GlassNavigationBarTopTabs {
             // Recomposition passes the replaced content again.
             if (below instanceof BelowContent content) {
                 belowContentRef = new WeakReference<>(content);
-                return below;
-            }
-
-            if (!isActive()) {
                 return below;
             }
 
@@ -283,10 +272,6 @@ public final class GlassNavigationBarTopTabs {
         }
 
         try {
-            if (!isActive()) {
-                return;
-            }
-
             BelowContent content = belowContentRef == null ? null : belowContentRef.get();
             if (content == null) {
                 tabsInRow = false;
@@ -319,13 +304,6 @@ public final class GlassNavigationBarTopTabs {
             // Recomposition passes the replaced modifier again.
             final boolean replaced = modifier == tabsModifier;
 
-            if (!isActive()) {
-                Modifier original = replaced && replacedModifierRef != null
-                        ? replacedModifierRef.get()
-                        : null;
-                return original != null ? original : modifier;
-            }
-
             if (composingInRow) {
                 tabsInRow = true;
             }
@@ -338,15 +316,28 @@ public final class GlassNavigationBarTopTabs {
             // its full height in the top bar row.
             if (tabsModifier == null) {
                 Modifier weight = (Modifier) ComposeUtils.newWeightModifier(TABS_WEIGHT, true);
-                final float extraDp = WIDTH_PERCENT >= 100
-                        ? 0
-                        : getTabsAreaDp() * (100 - WIDTH_PERCENT) / 200f;
+                if (weight == null) {
+                    return modifier;
+                }
+                final float extraDp;
+                if (GlassNavigationBarPatch.isWideWindow()) {
+                    final float railWidthPx = GlassNavigationBarPatch.getRailWidthPx();
+                    final float railDp = railWidthPx > 0
+                            ? railWidthPx / getDensity()
+                            : DEFAULT_RAIL_WIDTH_DP;
+                    final float areaDp = GlassNavigationBarPatch.getScreenWidthDp() - railDp;
+                    final float targetDp = TABLET_TABS_MAX_WIDTH_DP * Math.min(WIDTH_PERCENT, 100) / 100f;
+                    extraDp = Math.max(0, (areaDp - targetDp) / 2);
+                } else {
+                    extraDp = WIDTH_PERCENT >= 100
+                            ? 0
+                            : getTabsAreaDp() * (100 - WIDTH_PERCENT) / 200f;
+                }
                 final float gap = GlassNavigationBarPatch.TOP_BAR_BUTTON_GLASS_EXTRA_DP / 2
                         + TOP_BAR_GLASS_GAP_DP - CAPSULE_MARGIN_DP + extraDp;
                 tabsModifier = ((Modifier) weight.patch_padding(gap, 0, gap, 0))
                         .patch_drawWithContent(CapsuleDraw.INSTANCE);
             }
-            replacedModifierRef = new WeakReference<>(modifier);
 
             return tabsModifier;
         } catch (Exception ex) {
@@ -362,7 +353,7 @@ public final class GlassNavigationBarTopTabs {
      * @param evenly If the tabs are spread evenly.
      */
     public static boolean spreadTabsEvenly(boolean evenly) {
-        return evenly || isActive();
+        return evenly || ENABLED;
     }
 
     /**
@@ -382,7 +373,22 @@ public final class GlassNavigationBarTopTabs {
      * @param height Height of the Home tab bar header below the top bar.
      */
     public static float getHeaderHeight(float height) {
-        return isActive() ? HEADER_HEIGHT_DP : height;
+        if (!ENABLED) {
+            return height;
+        }
+        return GlassNavigationBarPatch.isWideWindow() ? 0 : HEADER_HEIGHT_DP;
+    }
+
+    /**
+     * Injection point.
+     * On wide windows the Home tab bar leaves the labels only 12dp, too short for the glass labels.
+     *
+     * @param height Height of the Home tab bar, in dp.
+     */
+    public static float getTabBarHeight(float height) {
+        return ENABLED && GlassNavigationBarPatch.isWideWindow()
+                ? height + TABLET_TAB_BAR_EXTRA_HEIGHT_DP
+                : height;
     }
 
     /**
@@ -397,13 +403,11 @@ public final class GlassNavigationBarTopTabs {
         }
 
         try {
-            if (isActive()) {
-                if (tabShape == null) {
-                    tabShape = newRoundedCornerShape(TAB_CORNER_RADIUS_DP);
-                }
-
-                return modifier.patch_clip(tabShape);
+            if (tabShape == null) {
+                tabShape = newRoundedCornerShape(TAB_CORNER_RADIUS_DP);
             }
+
+            return modifier.patch_clip(tabShape);
         } catch (Exception ex) {
             Logger.printException(() -> "getTabModifier failure", ex);
         }
@@ -417,7 +421,7 @@ public final class GlassNavigationBarTopTabs {
      * @param padding Top padding of a Home tab.
      */
     public static float getTabTopPadding(float padding) {
-        return isActive() ? 0 : padding;
+        return ENABLED ? 0 : padding;
     }
 
     /**
@@ -426,7 +430,7 @@ public final class GlassNavigationBarTopTabs {
      * @param fontSize Font size of a Home tab label, as a TextUnit.
      */
     public static long getLabelFontSize(long fontSize) {
-        return isActive() ? packSp(LABEL_FONT_SIZE_SP) : fontSize;
+        return ENABLED ? packSp(LABEL_FONT_SIZE_SP) : fontSize;
     }
 
     /**
@@ -435,7 +439,7 @@ public final class GlassNavigationBarTopTabs {
      * @param lineHeight Line height of a Home tab label, as a TextUnit.
      */
     public static long getLabelLineHeight(long lineHeight) {
-        return isActive() ? packSp(LABEL_LINE_HEIGHT_SP) : lineHeight;
+        return ENABLED ? packSp(LABEL_LINE_HEIGHT_SP) : lineHeight;
     }
 
     /**
@@ -445,7 +449,7 @@ public final class GlassNavigationBarTopTabs {
      */
     public static int getLabelDefaultMask(int mask) {
         // Clear the default bits of the font size and line height, so the values above are used.
-        return isActive() ? mask & ~LABEL_TEXT_DEFAULT_BITS : mask;
+        return ENABLED ? mask & ~LABEL_TEXT_DEFAULT_BITS : mask;
     }
 
     /**

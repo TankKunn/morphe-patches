@@ -5,14 +5,16 @@ import static app.morphe.extension.shared.StringRef.str;
 import android.app.Activity;
 import android.app.Dialog;
 import android.content.Context;
-import android.util.Pair;
 import android.view.Gravity;
 import android.view.LayoutInflater;
 import android.view.View;
+import android.view.ViewGroup;
 import android.widget.FrameLayout;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.TextView;
+
+import androidx.annotation.Nullable;
 
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -76,6 +78,10 @@ public class SearchHistoryManager {
     private final SearchHistoryAdapter searchHistoryAdapter;
     private final boolean showSettingsSearchHistory;
     private final FrameLayout searchHistoryContainer;
+    /**
+     * Holds a view above the history, such as the guide of the search assistant.
+     */
+    private final FrameLayout headerContainer;
 
     public interface OnSelectHistoryItemListener {
         void onSelectHistoryItem(String query);
@@ -146,6 +152,20 @@ public class SearchHistoryManager {
         TextView historyHeader = searchHistoryContainer.findViewById(ID_SEARCH_HISTORY_HEADER);
         historyHeader.setText(str("morphe_settings_search_recent_searches"));
 
+        headerContainer = new FrameLayout(activity);
+        headerContainer.setVisibility(View.GONE);
+        ((ViewGroup) historyHeader.getParent()).addView(headerContainer, 0);
+        if (!showSettingsSearchHistory) {
+            // Only the header view is shown.
+            ViewGroup content = (ViewGroup) historyHeader.getParent();
+            for (int i = 0, count = content.getChildCount(); i < count; i++) {
+                View child = content.getChildAt(i);
+                if (child != headerContainer) {
+                    child.setVisibility(View.GONE);
+                }
+            }
+        }
+
         // Set up search tips.
         TextView tipsTitle = historyView.findViewById(ID_SEARCH_TIPS_TITLE);
         tipsTitle.setText(str("morphe_settings_search_tips_title"));
@@ -160,6 +180,9 @@ public class SearchHistoryManager {
      */
     public void showSearchHistory() {
         if (!showSettingsSearchHistory) {
+            if (headerContainer.getVisibility() == View.VISIBLE) {
+                searchHistoryContainer.setVisibility(View.VISIBLE);
+            }
             return;
         }
 
@@ -195,6 +218,23 @@ public class SearchHistoryManager {
 
         // Show the search history container.
         searchHistoryContainer.setVisibility(View.VISIBLE);
+    }
+
+    /**
+     * @param view Shown above the history, or null for none.
+     */
+    void setHeaderView(@Nullable View view) {
+        if (headerContainer.getChildCount() == 1 && headerContainer.getChildAt(0) == view) {
+            return;
+        }
+        headerContainer.removeAllViews();
+        if (view != null) {
+            if (view.getParent() instanceof ViewGroup parent) {
+                parent.removeView(view);
+            }
+            headerContainer.addView(view);
+        }
+        headerContainer.setVisibility(view != null ? View.VISIBLE : View.GONE);
     }
 
     /**
@@ -257,20 +297,14 @@ public class SearchHistoryManager {
      * @param confirmAction    The action to perform when the dialog is confirmed.
      */
     protected void createAndShowDialog(String title, String message, Runnable confirmAction) {
-        Pair<Dialog, LinearLayout> dialogPair = CustomDialog.create(
-                activity,
-                title,
-                message,
-                null,
-                null,
-                confirmAction,
-                () -> {},
-                null,
-                null,
-                false
-        );
+        CustomDialog customDialog = new CustomDialog.Builder(activity)
+                .setTitle(title)
+                .setMessage(message)
+                .setOkButton(confirmAction)
+                .setCancelButton()
+                .build();
 
-        Dialog dialog = dialogPair.first;
+        Dialog dialog = customDialog.getDialog();
         dialog.setCancelable(true);
         dialog.show();
     }

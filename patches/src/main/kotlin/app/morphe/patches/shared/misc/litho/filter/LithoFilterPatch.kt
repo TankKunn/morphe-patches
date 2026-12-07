@@ -17,7 +17,6 @@ import app.morphe.patcher.InstructionLocation.MatchAfterWithin
 import app.morphe.patcher.checkCast
 import app.morphe.patcher.extensions.InstructionExtensions.addInstruction
 import app.morphe.patcher.extensions.InstructionExtensions.addInstructions
-import app.morphe.patcher.extensions.InstructionExtensions.addInstructionsWithLabels
 import app.morphe.patcher.extensions.InstructionExtensions.getInstruction
 import app.morphe.patcher.extensions.InstructionExtensions.replaceInstruction
 import app.morphe.patcher.methodCall
@@ -28,6 +27,7 @@ import app.morphe.patcher.patch.classDefBy
 import app.morphe.patcher.patch.mutableClassDefBy
 import app.morphe.patcher.patch.patch
 import app.morphe.patcher.string
+import app.morphe.patcher.util.addInstructionsAtControlFlowLabel
 import app.morphe.patcher.util.addMethod
 import app.morphe.patcher.util.addPatchInterface
 import app.morphe.patcher.util.getFreeRegisterProvider
@@ -37,7 +37,6 @@ import app.morphe.patcher.util.proxy.mutableTypes.MutableClass
 import app.morphe.patches.shared.misc.litho.context.ConversionContextToStringFingerprint
 import app.morphe.patches.shared.misc.litho.context.EXTENSION_CONTEXT_INTERFACE
 import app.morphe.patches.shared.misc.litho.context.conversionContextClassDef
-import app.morphe.util.addInstructionsAtControlFlowLabel
 import app.morphe.util.findFieldFromToString
 import app.morphe.util.indexOfFirstInstruction
 import app.morphe.util.insertLiteralOverride
@@ -542,7 +541,7 @@ internal fun sharedLithoFilterPatch(
                                 it.instructionMatches[4].index
                             ).registerD
 
-                            addInstructionsWithLabels(
+                            addInstructions(
                                 bindAgainIndex + 1,
                                 """
                                     if-nez v$bindAgainRegister, :bound_again
@@ -579,7 +578,7 @@ internal fun sharedLithoFilterPatch(
             StickyHeaderRestoreItemFingerprint.let {
                 val alphaField = it.instructionMatches[1].fieldReference
 
-                it.method.addInstructionsWithLabels(
+                it.method.addInstructions(
                     0,
                     """
                         iget v0, p0, $alphaField
@@ -617,84 +616,20 @@ internal fun sharedLithoFilterPatch(
                     val viewTypeCall = getInstruction<FiveRegisterInstruction>(viewTypeIndex)
                     val stickyHeadersRegister = container.registerB
                     val positionRegister = viewTypeCall.registerD
-                    val registerProvider = getFreeRegisterProvider(
-                        viewTypeIndex,
-                        2,
-                        stickyHeadersRegister,
-                        container.registerA,
-                        viewTypeCall.registerC,
-                        positionRegister
-                    )
-                    val headerListRegister = registerProvider.getFreeRegister()
-                    val headerIndexRegister = registerProvider.getFreeRegister()
 
-                    addInstructionsWithLabels(
+                    addInstructions(
                         viewTypeIndex,
                         """
-                            iget-object v$headerListRegister, v$stickyHeadersRegister, $headerListField
-                            iget v$headerIndexRegister, v$headerListRegister, $headerIndexField
-                            if-ltz v$headerIndexRegister, :saved_position
-                            iget-object v$headerListRegister, v$headerListRegister, $headerEntriesField
-                            invoke-interface { v$headerListRegister, v$headerIndexRegister }, Ljava/util/List;->get(I)Ljava/lang/Object;
-                            move-result-object v$headerListRegister
-                            check-cast v$headerListRegister, $entryType
-                            iget v$positionRegister, v$headerListRegister, $entryPositionField
+                            iget-object t0, v$stickyHeadersRegister, $headerListField
+                            iget t1, t0, $headerIndexField
+                            if-ltz t1, :saved_position
+                            iget-object t0, t0, $headerEntriesField
+                            invoke-interface { t0, t1 }, Ljava/util/List;->get(I)Ljava/lang/Object;
+                            move-result-object t0
+                            check-cast t0, $entryType
+                            iget v$positionRegister, t0, $entryPositionField
                             :saved_position
                             nop
-                        """
-                    )
-                }
-            }
-
-            // endregion
-
-            // region Scroll position
-
-            // A list, such as the search results, saves its scroll position when it is left, such as when a video
-            // is opened, and shows it again when the list is loaded again. The position is not saved if an item
-            // before it was removed or changed since the list was loaded, and the list is then shown from the top.
-            // The removed items of the filtered elements are such items. The list is loaded again with them,
-            // so the saved position is moved by the items removed before it.
-            ListSaveScrollPositionFingerprint.let {
-                val observerType = it.instructionMatches[0].fieldReference.type
-
-                val notifyItemsRemoved = ObservableListRemoveFingerprint
-                    .instructionMatches.first().methodReference.let { notify ->
-                        if (notify.parameterTypes.size == 2) {
-                            notify
-                        } else {
-                            listNotifyItemRemovedFingerprint(notify.definingClass, notify.name)
-                                .instructionMatches.first().methodReference
-                        }
-                    }
-                val itemsRemovedMethodName = listNotifyItemsRemovedFingerprint(
-                    notifyItemsRemoved.definingClass,
-                    notifyItemsRemoved.name
-                ).instructionMatches.first().methodReference.name
-
-                listObserverItemsRemovedFingerprint(observerType, itemsRemovedMethodName)
-                    .method.addInstruction(
-                        0,
-                        "invoke-static { p0, p1, p2 }, $EXTENSION_CLASS->onListItemsRemoved(Ljava/lang/Object;II)V"
-                    )
-
-                listObserverReloadFingerprint(observerType).method.addInstruction(
-                    0,
-                    "invoke-static { p0 }, $EXTENSION_CLASS->onListReloaded(Ljava/lang/Object;)V"
-                )
-
-                it.method.apply {
-                    val observerIndex = it.instructionMatches[0].index
-                    val observerRegister = getInstruction<TwoRegisterInstruction>(observerIndex).registerA
-                    val notSavedIndex = it.instructionMatches[3].index
-                    val positionRegister = getInstruction<OneRegisterInstruction>(notSavedIndex).registerA
-
-                    replaceInstruction(notSavedIndex, "nop")
-                    addInstructions(
-                        observerIndex + 1,
-                        """
-                            invoke-static { v$observerRegister, v$positionRegister }, $EXTENSION_CLASS->getScrollPosition(Ljava/lang/Object;I)I
-                            move-result v$positionRegister
                         """
                     )
                 }
