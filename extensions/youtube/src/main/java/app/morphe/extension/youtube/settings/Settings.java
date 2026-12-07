@@ -136,6 +136,18 @@ import app.morphe.extension.youtube.videoplayer.ShortsDownloadButton;
 
 @SuppressWarnings("unused")
 public class Settings extends SharedYouTubeSettings {
+    // Magnifier appearance settings are controlled in the player Style panel.
+    // Morphe Settings exposes only the master on/off preference.
+    public static final BooleanSetting MAGNIFIER_ENABLED = new BooleanSetting(
+            "morphe_magnifier_enabled", TRUE, true);
+    public static final IntegerSetting MAGNIFIER_BORDER_THICKNESS = new IntegerSetting(
+            "morphe_magnifier_border_thickness", 2, true);
+    public static final IntegerSetting MAGNIFIER_BORDER_OPACITY = new IntegerSetting(
+            "morphe_magnifier_border_opacity", 100, true);
+    public static final IntegerSetting MAGNIFIER_BORDER_COLOR = new IntegerSetting(
+            "morphe_magnifier_border_color", 0, true);
+
+
     // Ads
     public static final BooleanSetting HIDE_CREATOR_STORE_SHELF = new BooleanSetting("morphe_hide_creator_store_shelf", TRUE);
     public static final BooleanSetting HIDE_END_SCREEN_STORE_BANNER = new BooleanSetting("morphe_hide_end_screen_store_banner", TRUE, true);

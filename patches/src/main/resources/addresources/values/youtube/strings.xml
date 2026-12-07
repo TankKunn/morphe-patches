@@ -2405,4 +2405,6 @@ Tap here to open OpenRouter.ai"</string>
     <string name="morphe_tablet">Tablet</string>
     <!-- 'Watch later' should be translated using the same localized wording YouTube displays for the playlist. -->
     <string name="morphe_watch_later">Watch later</string>
+    <string name="morphe_magnifier_enabled_title">Video magnifier</string>
+    <string name="morphe_magnifier_enabled_summary">Show the video magnifier controls in the player.</string>
 </resources>
