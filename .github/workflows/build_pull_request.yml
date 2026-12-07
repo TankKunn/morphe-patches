@@ -13,10 +13,16 @@ on:
 jobs:
   release:
     name: Build
+    permissions:
+      contents: read
+      # settings.gradle.kts reads GitHub Packages with this token.
+      packages: read
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
         uses: actions/checkout@v7
+        with:
+          persist-credentials: false
 
       - name: Check tracked text uses LF and conflict markers are absent
         run: python3 .github/scripts/validate_sync_tree.py
