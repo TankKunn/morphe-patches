@@ -80,13 +80,19 @@ jobs:
           git switch --force-create automation/upstream-sync "$UPSTREAM_DEV"
           git checkout "$OLD_DEV" -- \
             AGENTS.md .github/workflows/release.yml .github/workflows/open_pull_request.yml \
-            .github/workflows/build_pull_request.yml .github/scripts/apply_magnifier_overlay.py \
-            .github/scripts/verify_magnifier_bundle.py .releaserc README.md \
+            .github/workflows/build_pull_request.yml .releaserc README.md \
             extensions/youtube/src/main/java/app/morphe/extension/youtube/videoplayer/MagnifierRecon.java \
             patches/src/main/kotlin/app/morphe/patches/youtube/layout/player/buttons/MagnifierReconPatch.kt
-          # Keep the validator and attributes from the workflow's own ref; the
-          # upstream dev branch may predate these fork-only files.
-          git checkout "$GITHUB_SHA" -- .gitattributes .github/scripts/validate_sync_tree.py
+          # Keep the fork's automation and policy files from the workflow's own
+          # ref: the upstream dev branch may predate them, and dev must run the
+          # same reviewed overlay/verifier and schedule-free issue cleanup as
+          # main instead of stale branch copies.
+          git checkout "$GITHUB_SHA" -- \
+            .gitattributes \
+            .github/scripts/validate_sync_tree.py \
+            .github/scripts/apply_magnifier_overlay.py \
+            .github/scripts/verify_magnifier_bundle.py \
+            .github/workflows/issue_cleanup.yml
           git rm -f --ignore-unmatch .github/workflows/crowdin_pull.yml .github/workflows/crowdin_push.yml
           python3 .github/scripts/apply_magnifier_overlay.py --source-ref "$OLD_DEV"
           git add -A

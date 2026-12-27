@@ -158,6 +158,22 @@ jobs:
                     git checkout --ours -- "$path"
                     git add -- "$path"
                     ;;
+                  settings.gradle.kts)
+                    # Upstream owns the Gradle build configuration. The fork only
+                    # needs a package credential override while upstream resolves
+                    # the Morphe plugin from GitHub Packages;
+                    # apply_magnifier_overlay.py re-applies that after the merge
+                    # (and skips it once upstream uses the Gradle Plugin Portal).
+                    git checkout --theirs -- "$path"
+                    git add -- "$path"
+                    ;;
+                  .github/workflows/issue_cleanup.yml|.gitattributes)
+                    # Fork-owned CI/policy files: keep the fork's copy so the
+                    # upstream issue-cleanup schedule and LF attributes never come
+                    # back on main.
+                    git checkout --ours -- "$path"
+                    git add -- "$path"
+                    ;;
                   .github/workflows/crowdin_pull.yml|.github/workflows/crowdin_push.yml|.github/workflows/open_pull_request.yml)
                     # These fork-disabled workflows stay deleted after sync.
                     git rm -f -- "$path"
@@ -170,6 +186,9 @@ jobs:
                     ;;
                   *)
                     echo "No safe merge policy for upstream conflict: $path" >&2
+                    # exit does not fire the ERR trap, so record every unmerged
+                    # path for the failure issue before stopping.
+                    git diff --name-only --diff-filter=U > "$RUNNER_TEMP/conflicts.txt" || true
                     exit 1
                     ;;
                 esac

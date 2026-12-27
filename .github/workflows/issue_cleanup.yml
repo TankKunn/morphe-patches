@@ -1,8 +1,6 @@
 name: Issue cleanup
 
 on:
-  schedule:
-    - cron: '23 * * * *'
   workflow_dispatch:
 
 permissions: {}
