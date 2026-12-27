@@ -21,9 +21,11 @@ import androidx.annotation.Nullable;
 
 import app.morphe.extension.reddit.settings.Settings;
 import app.morphe.extension.reddit.utils.ComposeUtils.ContentDrawScope;
+import app.morphe.extension.reddit.utils.ComposeUtils.DrawBehind;
 import app.morphe.extension.reddit.utils.ComposeUtils.Modifier;
 import app.morphe.extension.reddit.utils.ComposeUtils.WindowInsets;
 import app.morphe.extension.shared.Logger;
+import app.morphe.extension.shared.Utils;
 import kotlin.jvm.functions.Function1;
 
 @SuppressWarnings("unused")
@@ -52,6 +54,9 @@ public final class SeeThroughStatusBarPatch {
         @Override
         public Object invoke(ContentDrawScope scope) {
             scope.patch_drawContent();
+            if (!Settings.SEE_THROUGH_STATUS_BAR_FADE.get()) {
+                return null;
+            }
 
             try {
                 final int height = getStatusBarHeight();
@@ -76,7 +81,7 @@ public final class SeeThroughStatusBarPatch {
             for (int i = 0; i <= FADE_STEPS; i++) {
                 final double remaining = 1 - (double) i / FADE_STEPS;
                 final int alpha = (int) Math.round(FADE_ALPHA * Math.pow(remaining, FADE_EXPONENT));
-                colors[i] = (alpha << 24) | (color & 0x00FFFFFF);
+                colors[i] = Utils.withAlpha(color, alpha);
             }
 
             paint.setShader(new LinearGradient(0, 0, 0, height, colors, null, Shader.TileMode.CLAMP));
@@ -89,33 +94,24 @@ public final class SeeThroughStatusBarPatch {
      * Draws the background of the app bar and of the status bar above it.
      * Unlike the original background, it fades out together with the app bar.
      */
-    private static final class AppBarDraw implements Function1<ContentDrawScope, Object> {
-        private static final AppBarDraw INSTANCE = new AppBarDraw();
+    private static final DrawBehind APP_BAR_DRAW =
+            new DrawBehind("drawAppBar", SeeThroughStatusBarPatch::drawAppBar);
 
-        @Override
-        public Object invoke(ContentDrawScope scope) {
-            try {
-                // The menu button and the avatar have their own glass. With the tabs in the
-                // top bar row, the top bar is drawn with the color of the page until the feed scrolls.
-                final boolean fillTopTabsBar = GlassNavigationBarTopTabs.isShown()
-                        && GlassNavigationBarTopTabs.isFeedOnScreenAtTop();
-                if (fillTopTabsBar || !GlassNavigationBarPatch.isSearchButtonActive()) {
-                    final int statusBarHeight = getStatusBarHeight();
-                    final long size = scope.patch_getSize();
+    private static void drawAppBar(ContentDrawScope scope) {
+        // The menu button and the avatar have their own glass. With the tabs in the
+        // top bar row, the top bar is drawn with the color of the page until the feed scrolls.
+        final boolean fillTopTabsBar = GlassNavigationBarTopTabs.isShown()
+                && GlassNavigationBarTopTabs.isFeedOnScreenAtTop();
+        if (fillTopTabsBar || !GlassNavigationBarPatch.isSearchButtonEnabled()) {
+            final int statusBarHeight = getStatusBarHeight();
+            final long size = scope.patch_getSize();
 
-                    scope.patch_drawRoundRect(
-                            fillTopTabsBar ? GlassNavigationBarPatch.getPackedPageColor() : appBarColor,
-                            pack(0, -statusBarHeight),
-                            pack(unpackFirst(size), unpackSecond(size) + statusBarHeight),
-                            pack(0, 0)
-                    );
-                }
-            } catch (Exception ex) {
-                Logger.printException(() -> "AppBarDraw failure", ex);
-            }
-
-            scope.patch_drawContent();
-            return null;
+            scope.patch_drawRoundRect(
+                    fillTopTabsBar ? GlassNavigationBarPatch.getPackedPageColor() : appBarColor,
+                    pack(0, -statusBarHeight),
+                    pack(unpackFirst(size), unpackSecond(size) + statusBarHeight),
+                    pack(0, 0)
+            );
         }
     }
 
@@ -157,6 +153,13 @@ public final class SeeThroughStatusBarPatch {
 
     private static int getStatusBarHeight() {
         return statusBarInsets == null ? 0 : statusBarInsets.patch_getTop();
+    }
+
+    /**
+     * @return Height of the status bar that the feed is drawn under, or 0 if the feed starts below it.
+     */
+    static int getFeedTopInset() {
+        return isEnabled() ? getStatusBarHeight() : 0;
     }
 
     /**
@@ -223,7 +226,7 @@ public final class SeeThroughStatusBarPatch {
      */
     public static Object getAppBarModifier(Modifier modifier) {
         return isEnabled()
-                ? modifier.patch_drawWithContent(AppBarDraw.INSTANCE)
+                ? modifier.patch_drawWithContent(APP_BAR_DRAW)
                 : modifier;
     }
 

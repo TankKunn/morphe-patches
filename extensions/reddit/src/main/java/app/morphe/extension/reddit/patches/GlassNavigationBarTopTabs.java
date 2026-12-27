@@ -18,6 +18,7 @@ import java.lang.ref.WeakReference;
 import app.morphe.extension.reddit.settings.Settings;
 import app.morphe.extension.reddit.utils.ComposeUtils;
 import app.morphe.extension.reddit.utils.ComposeUtils.ContentDrawScope;
+import app.morphe.extension.reddit.utils.ComposeUtils.DrawBehind;
 import app.morphe.extension.reddit.utils.ComposeUtils.Modifier;
 import app.morphe.extension.reddit.utils.ComposeUtils.MutableState;
 import app.morphe.extension.shared.Logger;
@@ -48,26 +49,11 @@ public final class GlassNavigationBarTopTabs {
     /**
      * Draws the glass capsule behind the tabs.
      */
-    private static final class CapsuleDraw implements Function1<ContentDrawScope, Object> {
-        private static final CapsuleDraw INSTANCE = new CapsuleDraw();
-
-        private CapsuleDraw() {
+    private static final DrawBehind CAPSULE_DRAW = new DrawBehind("drawCapsule", scope -> {
+        if (isCapsuleActive()) {
+            drawCapsule(scope);
         }
-
-        @Override
-        public Object invoke(ContentDrawScope scope) {
-            try {
-                if (isCapsuleActive()) {
-                    drawCapsule(scope);
-                }
-            } catch (Exception ex) {
-                Logger.printException(() -> "CapsuleDraw failure", ex);
-            }
-
-            scope.patch_drawContent();
-            return null;
-        }
-    }
+    });
 
     /**
      * Draws a pill behind the selected tab, in place of the indicator line.
@@ -97,16 +83,12 @@ public final class GlassNavigationBarTopTabs {
     /**
      * Content below the top bar. Composes nothing there while the tabs are in the top bar row.
      */
-    private static final class BelowContent implements Function2<Object, Object, Object> {
-        private final Function2<Object, Object, Object> original;
-
-        private BelowContent(Function2<Object, Object, Object> original) {
-            this.original = original;
-        }
+    private record BelowContent(
+            Function2<Object, Object, Object> original) implements Function2<Object, Object, Object> {
 
         @Override
         public Object invoke(Object composer, Object changed) {
-            if (isActive() && !composingInRow) {
+            if (ENABLED && !composingInRow) {
                 return null;
             }
 
@@ -162,8 +144,6 @@ public final class GlassNavigationBarTopTabs {
     private static WeakReference<BelowContent> belowContentRef;
     @Nullable
     private static WeakReference<Object> pagerRef;
-    @Nullable
-    private static WeakReference<Modifier> replacedModifierRef;
     /**
      * Weight and capsule modifier of the tab bar. Created once.
      */
@@ -183,19 +163,15 @@ public final class GlassNavigationBarTopTabs {
     private GlassNavigationBarTopTabs() {
     }
 
-    private static boolean isActive() {
-        return ENABLED && GlassNavigationBarPatch.isSearchButtonActive();
-    }
-
     private static boolean isCapsuleActive() {
-        return isActive() && GLASS_TABS;
+        return ENABLED && GLASS_TABS;
     }
 
     /**
      * @return If the tabs are currently shown in the top bar row.
      */
     static boolean isShown() {
-        return isActive() && tabsInRow;
+        return ENABLED && tabsInRow;
     }
 
     /**
@@ -222,12 +198,12 @@ public final class GlassNavigationBarTopTabs {
      * Called when a feed is added or the feed visibility changes.
      */
     static void onFeedsChanged() {
-        final MutableState change = FEED_CHANGE;
-        if (change == null || !isActive()) {
+        MutableState change = FEED_CHANGE;
+        if (change == null || !ENABLED) {
             return;
         }
 
-        // Feeds are added while they are composed, so the state is changed afterwards.
+        // Feeds are added while they are composed, so the state is changed afterward.
         Utils.runOnMainThread(() -> {
             try {
                 change.patch_setValue(++feedChangeCount);
@@ -253,10 +229,6 @@ public final class GlassNavigationBarTopTabs {
             // Recomposition passes the replaced content again.
             if (below instanceof BelowContent content) {
                 belowContentRef = new WeakReference<>(content);
-                return below;
-            }
-
-            if (!isActive()) {
                 return below;
             }
 
@@ -286,10 +258,6 @@ public final class GlassNavigationBarTopTabs {
         }
 
         try {
-            if (!isActive()) {
-                return;
-            }
-
             BelowContent content = belowContentRef == null ? null : belowContentRef.get();
             if (content == null) {
                 tabsInRow = false;
@@ -322,13 +290,6 @@ public final class GlassNavigationBarTopTabs {
             // Recomposition passes the replaced modifier again.
             final boolean replaced = modifier == tabsModifier;
 
-            if (!isActive()) {
-                Modifier original = replaced && replacedModifierRef != null
-                        ? replacedModifierRef.get()
-                        : null;
-                return original != null ? original : modifier;
-            }
-
             if (composingInRow) {
                 tabsInRow = true;
             }
@@ -341,6 +302,9 @@ public final class GlassNavigationBarTopTabs {
             // its full height in the top bar row.
             if (tabsModifier == null) {
                 Modifier weight = (Modifier) ComposeUtils.newWeightModifier(TABS_WEIGHT, true);
+                if (weight == null) {
+                    return modifier;
+                }
                 final float extraDp;
                 if (GlassNavigationBarPatch.isWideWindow()) {
                     final float railWidthPx = GlassNavigationBarPatch.getRailWidthPx();
@@ -358,9 +322,8 @@ public final class GlassNavigationBarTopTabs {
                 final float gap = GlassNavigationBarPatch.TOP_BAR_BUTTON_GLASS_EXTRA_DP / 2
                         + TOP_BAR_GLASS_GAP_DP - CAPSULE_MARGIN_DP + extraDp;
                 tabsModifier = ((Modifier) weight.patch_padding(gap, 0, gap, 0))
-                        .patch_drawWithContent(CapsuleDraw.INSTANCE);
+                        .patch_drawWithContent(CAPSULE_DRAW);
             }
-            replacedModifierRef = new WeakReference<>(modifier);
 
             return tabsModifier;
         } catch (Exception ex) {
@@ -376,7 +339,7 @@ public final class GlassNavigationBarTopTabs {
      * @param evenly If the tabs are spread evenly.
      */
     public static boolean spreadTabsEvenly(boolean evenly) {
-        return evenly || isActive();
+        return evenly || ENABLED;
     }
 
     /**
@@ -396,7 +359,7 @@ public final class GlassNavigationBarTopTabs {
      * @param height Height of the Home tab bar header below the top bar.
      */
     public static float getHeaderHeight(float height) {
-        if (!isActive()) {
+        if (!ENABLED) {
             return height;
         }
         return GlassNavigationBarPatch.isWideWindow() ? 0 : HEADER_HEIGHT_DP;
@@ -409,7 +372,7 @@ public final class GlassNavigationBarTopTabs {
      * @param height Height of the Home tab bar, in dp.
      */
     public static float getTabBarHeight(float height) {
-        return isActive() && GlassNavigationBarPatch.isWideWindow()
+        return ENABLED && GlassNavigationBarPatch.isWideWindow()
                 ? height + TABLET_TAB_BAR_EXTRA_HEIGHT_DP
                 : height;
     }
@@ -426,13 +389,11 @@ public final class GlassNavigationBarTopTabs {
         }
 
         try {
-            if (isActive()) {
-                if (tabShape == null) {
-                    tabShape = newRoundedCornerShape(TAB_CORNER_RADIUS_DP);
-                }
-
-                return modifier.patch_clip(tabShape);
+            if (tabShape == null) {
+                tabShape = ComposeUtils.newRoundedCornerShape(TAB_CORNER_RADIUS_DP);
             }
+
+            return modifier.patch_clip(tabShape);
         } catch (Exception ex) {
             Logger.printException(() -> "getTabModifier failure", ex);
         }
@@ -446,7 +407,7 @@ public final class GlassNavigationBarTopTabs {
      * @param padding Top padding of a Home tab.
      */
     public static float getTabTopPadding(float padding) {
-        return isActive() ? 0 : padding;
+        return ENABLED ? 0 : padding;
     }
 
     /**
@@ -455,7 +416,7 @@ public final class GlassNavigationBarTopTabs {
      * @param fontSize Font size of a Home tab label, as a TextUnit.
      */
     public static long getLabelFontSize(long fontSize) {
-        return isActive() ? packSp(LABEL_FONT_SIZE_SP) : fontSize;
+        return ENABLED ? packSp(LABEL_FONT_SIZE_SP) : fontSize;
     }
 
     /**
@@ -464,7 +425,7 @@ public final class GlassNavigationBarTopTabs {
      * @param lineHeight Line height of a Home tab label, as a TextUnit.
      */
     public static long getLabelLineHeight(long lineHeight) {
-        return isActive() ? packSp(LABEL_LINE_HEIGHT_SP) : lineHeight;
+        return ENABLED ? packSp(LABEL_LINE_HEIGHT_SP) : lineHeight;
     }
 
     /**
@@ -474,7 +435,7 @@ public final class GlassNavigationBarTopTabs {
      */
     public static int getLabelDefaultMask(int mask) {
         // Clear the default bits of the font size and line height, so the values above are used.
-        return isActive() ? mask & ~LABEL_TEXT_DEFAULT_BITS : mask;
+        return ENABLED ? mask & ~LABEL_TEXT_DEFAULT_BITS : mask;
     }
 
     /**
@@ -499,15 +460,6 @@ public final class GlassNavigationBarTopTabs {
         }
 
         return modifier;
-    }
-
-    /**
-     * RoundedCornerShape(dp).
-     */
-    @SuppressWarnings("SameReturnValue")
-    @Nullable
-    public static Object newRoundedCornerShape(float dp) {
-        return null; // Modified during patching.
     }
 
     private static long packSp(float value) {

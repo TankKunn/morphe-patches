@@ -75,13 +75,32 @@ internal const val EXTENSION_VIDEO_QUALITY_MENU_INTERFACE =
 internal const val EXTENSION_VIDEO_QUALITY_INTERFACE =
     $$"Lapp/morphe/extension/youtube/patches/VideoInformation$VideoQualityInterface;"
 
-private lateinit var playerInitMethodRef : WeakReference<MutableMethod>
-private var playerInitInsertIndex = -1
-private var playerInitInsertRegister = -1
+/**
+ * Calls extension methods with the object a constructor creates, right after the super constructor is called.
+ */
+private class ConstructorHook(classDef: MutableClass) {
+    private val constructorRef = WeakReference(classDef.methods.first { MethodUtil.isConstructor(it) })
+    private var insertIndex: Int
+    private val thisRegister: Int
 
-private lateinit var mdxInitMethodRef : WeakReference<MutableMethod>
-private var mdxInitInsertIndex = -1
-private var mdxInitInsertRegister = -1
+    init {
+        constructorRef.get()!!.apply {
+            // The first invoke-direct call is on the created object.
+            val superCallIndex = indexOfFirstInstructionOrThrow(
+                methodCall(
+                    opcode = Opcode.INVOKE_DIRECT,
+                    name = "<init>"
+                )
+            )
+            thisRegister = getInstruction<FiveRegisterInstruction>(superCallIndex).registerC
+            insertIndex = superCallIndex + 1
+        }
+    }
+
+    fun add(descriptor: String) = constructorRef.get()!!.insert(insertIndex++, "v$thisRegister", descriptor)
+}
+
+private lateinit var playerInitHook: ConstructorHook
 
 private lateinit var timeMethodRef : WeakReference<MutableMethod>
 private var timeInitInsertIndex = 2
@@ -123,21 +142,7 @@ val videoInformationPatch = patch(
     )
 
     execute {
-        val playerInitMethod = PlayerInitFingerprint.classDef.methods.first {
-            MethodUtil.isConstructor(it)
-        }
-
-        playerInitMethodRef = WeakReference(playerInitMethod)
-
-        // Find the location of the first invoke-direct call and extract the register storing the 'this' object reference.
-        val initThisIndex = playerInitMethod.indexOfFirstInstructionOrThrow(
-            methodCall(
-                opcode = Opcode.INVOKE_DIRECT,
-                name = "<init>"
-            )
-        )
-        playerInitInsertRegister = playerInitMethod.getInstruction<FiveRegisterInstruction>(initThisIndex).registerC
-        playerInitInsertIndex = initThisIndex + 1
+        playerInitHook = ConstructorHook(PlayerInitFingerprint.classDef)
 
         val seekFingerprintResultMethod = SeekFingerprint.method
         val seekRelativeFingerprintResultMethod = SeekRelativeFingerprint.method
@@ -153,25 +158,9 @@ val videoInformationPatch = patch(
         )
 
         with(MdxPlayerDirectorSetVideoStageFingerprint) {
-            val mdxInitMethod = classDef.methods.first { MethodUtil.isConstructor(it) }
-            mdxInitMethodRef = WeakReference(mdxInitMethod)
-
-            val initThisIndex = mdxInitMethod.indexOfFirstInstructionOrThrow(
-                methodCall(
-                    opcode = Opcode.INVOKE_DIRECT,
-                    name = "<init>"
-                )
-            )
-            mdxInitInsertRegister = mdxInitMethod.getInstruction<FiveRegisterInstruction>(initThisIndex).registerC
-            mdxInitInsertIndex = initThisIndex + 1
-
             // Hook the MDX director for use through the extension.
             // Called when playing videos while casting to a big screen device.
-            mdxInitMethodRef.get()!!.insert(
-                mdxInitInsertIndex++,
-                "v$mdxInitInsertRegister",
-                "$EXTENSION_CLASS->initializeMDX($EXTENSION_PLAYER_INTERFACE)V",
-            )
+            ConstructorHook(classDef).add("$EXTENSION_CLASS->initializeMDX($EXTENSION_PLAYER_INTERFACE)V")
 
             val mdxSeekFingerprintResultMethod = MdxSeekFingerprint.match(classDef).method
             val mdxSeekRelativeFingerprintResultMethod = MdxSeekRelativeFingerprint.match(classDef).method
@@ -311,7 +300,7 @@ val videoInformationPatch = patch(
                     addInstructions(
                         2,
                         """
-                            invoke-static/range { p0 .. p0 }, $EXTENSION_CLASS->setPlaybackSpeedMenu($EXTENSION_PLAYBACK_SPEED_MENU_INTERFACE)V                            
+                            invoke-static { p0 }, $EXTENSION_CLASS->setPlaybackSpeedMenu($EXTENSION_PLAYBACK_SPEED_MENU_INTERFACE)V                            
                             iput-object v$playerControllerClassRegister, p0, $playerControllerField
                         """
                     )
@@ -537,7 +526,12 @@ val videoInformationPatch = patch(
     }
 }
 
-internal fun addExoPlayerHooks(extensionClass: String) {
+/**
+ * @param overridePlaybackParameters If the extension class overrides the speed and pitch of each player with
+ * `float[] overridePlaybackParameters(ExoPlayerInterface, float, float)`, which returns null to keep them.
+ * Otherwise it has `float overridePlaybackSpeed(float)` and `float overridePlaybackPitch(float, float)`.
+ */
+internal fun addExoPlayerHooks(extensionClass: String, overridePlaybackParameters: Boolean = false) {
     val playbackParametersType = PlaybackParametersToStringFingerprint.classDef.type
 
     // The PlaybackParameters primary constructor with 2 arguments (speed, pitch).
@@ -559,8 +553,23 @@ internal fun addExoPlayerHooks(extensionClass: String) {
 
     // Every speed the app sets passes through here, including when a new track loads.
     // Need to construct new PlaybackParameters instance as it has final fields.
-    setPlaybackParametersMethod.addInstructions(
-        0,
+    val overrideInstructions = if (overridePlaybackParameters) {
+        """
+            iget v0, p1, $playbackParametersSpeedField
+            iget v1, p1, $playbackParametersPitchField
+            invoke-static { p0, v0, v1 }, $extensionClass->overridePlaybackParameters(${EXTENSION_EXOPLAYER_INTERFACE}FF)[F
+            move-result-object t0
+            if-eqz t0, :app_parameters
+            const/4 v0, 0x0
+            aget v0, t0, v0
+            const/4 v1, 0x1
+            aget v1, t0, v1
+            new-instance p1, $playbackParametersType
+            invoke-direct { p1, v0, v1 }, $playbackParametersConstructorReference
+            :app_parameters
+            nop
+        """
+    } else {
         """
             iget v0, p1, $playbackParametersSpeedField
             iget v1, p1, $playbackParametersPitchField
@@ -571,7 +580,8 @@ internal fun addExoPlayerHooks(extensionClass: String) {
             new-instance p1, $playbackParametersType
             invoke-direct { p1, v0, v1 }, $playbackParametersConstructorReference
         """
-    )
+    }
+    setPlaybackParametersMethod.addInstructions(0, overrideInstructions)
 
     // Capture each ExoPlayerImpl instance at its constructor.
     // More than one instance can be active at the same time, such as when crossfading.
@@ -659,11 +669,7 @@ private fun MutableMethod.insert(insertIndex: Int, register: String, descriptor:
  * @param targetMethodName The name of the static method to invoke when the player controller is created.
  */
 internal fun onCreateHook(targetMethodClass: String, targetMethodName: String) =
-    playerInitMethodRef.get()!!.insert(
-        playerInitInsertIndex++,
-        "v$playerInitInsertRegister",
-        "$targetMethodClass->$targetMethodName($EXTENSION_PLAYER_INTERFACE)V",
-    )
+    playerInitHook.add("$targetMethodClass->$targetMethodName($EXTENSION_PLAYER_INTERFACE)V")
 
 /**
  * Hook the video time.
@@ -719,7 +725,7 @@ fun playerStatusHook(targetMethodClass: String, targetMethodName: String) {
         val insertIndex = indexOfFirstInstructionOrThrow(Opcode.SGET_OBJECT) + 1
         addInstruction(
             insertIndex,
-            "invoke-static/range { p1 .. p1 }, $targetMethodClass->$targetMethodName(Ljava/lang/Enum;)V"
+            "invoke-static { p1 }, $targetMethodClass->$targetMethodName(Ljava/lang/Enum;)V"
         )
     }
 }
@@ -733,7 +739,7 @@ fun playerStatusOverrideHook(targetMethodClass: String, targetMethodName: String
         addInstructions(
             indexOfFirstInstructionOrThrow(Opcode.SGET_OBJECT),
             """
-                invoke-static/range { p1 .. p1 }, $targetMethodClass->$targetMethodName(Ljava/lang/Enum;)Z
+                invoke-static { p1 }, $targetMethodClass->$targetMethodName(Ljava/lang/Enum;)Z
                 move-result t0
                 if-eqz t0, :continue
                 return-void

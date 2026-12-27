@@ -28,9 +28,27 @@ import app.morphe.extension.shared.Utils;
  * Text-level helpers shared by the span builder and the views: stripping invisible characters,
  * telling a background vocal from a lead line, and walking past line breaks.
  */
-final class LyricsTextUtils {
+public final class LyricsTextUtils {
 
     private LyricsTextUtils() {
+    }
+
+    /**
+     * @return If the code point is any space, including the no-break spaces.
+     */
+    public static boolean isWhitespace(int cp) {
+        return Character.isWhitespace(cp) || Character.isSpaceChar(cp);
+    }
+
+    /**
+     * @return If the text has only brackets and quotes that open.
+     */
+    public static boolean isOpening(String piece) {
+        return piece.codePoints().allMatch(cp -> {
+            final int type = Character.getType(cp);
+            return type == Character.START_PUNCTUATION || type == Character.INITIAL_QUOTE_PUNCTUATION
+                    || cp == '"' || cp == '\'' || cp == '„' || cp == '‚' || cp == '¿' || cp == '¡';
+        });
     }
 
     static boolean isSmallAt(CharSequence text, int offset) {
@@ -65,7 +83,7 @@ final class LyricsTextUtils {
     }
 
     /** The text a line is drawn with: a background vocal sits on a line of its own, so it loses its brackets. */
-    static String displayLineText(LyricsLine line) {
+    public static String displayLineText(LyricsLine line) {
         String raw = line.text();
         return isSecondaryLine(line) ? LyricsBracketSplitter.stripAllBrackets(raw).trim() : raw;
     }
@@ -162,9 +180,12 @@ final class LyricsTextUtils {
                 return true;
             }
             final int type = Character.getType(cp);
-            if (type == Character.NON_SPACING_MARK
+            // Thai marks combine but never cursive-join; treating them as joining skipped romaji expansion.
+            final boolean thaiMark = cp >= 0x0E00 && cp <= 0x0E7F;
+            if (!thaiMark
+                    && (type == Character.NON_SPACING_MARK
                     || type == Character.COMBINING_SPACING_MARK
-                    || type == Character.ENCLOSING_MARK) {
+                    || type == Character.ENCLOSING_MARK)) {
                 return true;
             }
         }

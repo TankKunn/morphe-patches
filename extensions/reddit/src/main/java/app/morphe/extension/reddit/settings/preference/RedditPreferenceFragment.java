@@ -13,8 +13,6 @@ import android.app.Activity;
 import android.app.Dialog;
 import android.content.Context;
 import android.content.Intent;
-import android.graphics.Insets;
-import android.os.Build;
 import android.os.Bundle;
 import android.preference.Preference;
 import android.preference.PreferenceGroup;
@@ -22,8 +20,9 @@ import android.preference.PreferenceScreen;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.ViewTreeObserver;
-import android.view.WindowInsets;
+import android.view.Window;
 import android.widget.BaseAdapter;
+import android.widget.FrameLayout;
 import android.widget.ListView;
 import android.widget.Toolbar;
 
@@ -39,11 +38,13 @@ import app.morphe.extension.reddit.settings.preference.categories.NavigationBarP
 import app.morphe.extension.reddit.settings.preference.categories.PostsPreferenceCategory;
 import app.morphe.extension.reddit.settings.search.RedditSearchViewController;
 import app.morphe.extension.shared.Logger;
+import app.morphe.extension.shared.settings.SharedSettings;
 import app.morphe.extension.shared.settings.preference.AbstractPreferenceFragment;
 import app.morphe.extension.shared.settings.preference.NewIndicatorSpan;
 import app.morphe.extension.shared.settings.preference.NewSettingsIndicator;
 import app.morphe.extension.shared.settings.preference.about.MorpheAboutPreference;
 import app.morphe.extension.shared.settings.search.BaseSearchViewController;
+import app.morphe.extension.shared.ui.LanguageDirection;
 
 /**
  * Preference fragment for Reddit Morphe settings.
@@ -69,11 +70,14 @@ public class RedditPreferenceFragment extends AbstractPreferenceFragment
         setPreferenceScreen(preferenceScreen);
 
         // About is at the top, like the YouTube and YouTube Music settings.
+        // The search bar has an About button instead.
         MorpheAboutPreference.showVancedAsPastContributor(false);
-        Preference about = new MorpheAboutPreference(context);
-        about.setTitle(str("morphe_about_screen_title"));
-        about.setSummary(str("morphe_about_summary"));
-        preferenceScreen.addPreference(about);
+        if (!SharedSettings.SETTINGS_SEARCH_BAR.get()) {
+            Preference about = new MorpheAboutPreference(context);
+            about.setTitle(str("morphe_about_screen_title"));
+            about.setSummary(str("morphe_about_summary"));
+            preferenceScreen.addPreference(about);
+        }
 
         // Custom categories reference app specific Settings class.
         new AdsPreferenceCategory(context, preferenceScreen);
@@ -92,7 +96,7 @@ public class RedditPreferenceFragment extends AbstractPreferenceFragment
         NewSettingsIndicator.markNewPreferences(preferenceScreen);
     }
 
-    public void setSearchViewController(RedditSearchViewController controller) {
+    public void setSearchViewController(@Nullable RedditSearchViewController controller) {
         searchViewController = controller;
     }
 
@@ -130,34 +134,28 @@ public class RedditPreferenceFragment extends AbstractPreferenceFragment
     private void decorateSubPageDialog(PreferenceScreen subPage) {
         try {
             Dialog dialog = subPage.getDialog();
-            RedditSettingsStyle.styleWindow(dialog.getWindow());
+            Window window = dialog.getWindow();
+            if (window != null) RedditSettingsStyle.styleWindow(window);
 
             ViewGroup rootView = (ViewGroup) dialog.findViewById(android.R.id.content).getParent();
             rootView.setBackgroundColor(RedditSettingsStyle.getBackgroundColor());
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-                rootView.setOnApplyWindowInsetsListener((v, insets) -> {
-                    Insets statusInsets = insets.getInsets(WindowInsets.Type.statusBars());
-                    Insets navInsets = insets.getInsets(WindowInsets.Type.navigationBars());
-                    Insets cutoutInsets = insets.getInsets(WindowInsets.Type.displayCutout());
-
-                    v.setPadding(
-                            cutoutInsets.left,
-                            Math.max(statusInsets.top, cutoutInsets.top),
-                            cutoutInsets.right,
-                            navInsets.bottom
-                    );
-                    return insets;
-                });
-                rootView.requestApplyInsets();
-            }
+            LanguageDirection.apply(rootView);
+            addSystemBarsPadding(rootView);
 
             Toolbar toolbar = RedditSettingsStyle.createToolbar(
                     subPage.getContext(), NewIndicatorSpan.removeFrom(subPage.getTitle()), dialog::dismiss);
-            RedditSettingsStyle.applyToolbarElevation(toolbar);
-            rootView.addView(toolbar, 0);
+            FrameLayout toolbarHolder = BaseSearchViewController.wrapToolbarWithSearchBar(toolbar);
+            toolbarHolder.setBackgroundColor(RedditSettingsStyle.getSettingsBackgroundColor());
+            RedditSettingsStyle.applyToolbarElevation(toolbarHolder);
+            rootView.addView(toolbarHolder, 0);
 
             // The list view and its pre-draw listener go away with the dialog.
             RedditSettingsStyle.styleList(dialog.findViewById(android.R.id.list));
+
+            Activity activity = getActivity();
+            if (activity != null) {
+                new RedditSearchViewController(activity, toolbar, subPage, this).initializeSearchData();
+            }
 
             // Rows of any open screen that change while a sub-page covers it, such as a
             // nested page summary, are not redrawn until its adapter is notified.

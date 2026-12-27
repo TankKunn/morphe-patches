@@ -18,7 +18,6 @@ import app.morphe.patcher.checkCast
 import app.morphe.patcher.extensions.InstructionExtensions.addInstruction
 import app.morphe.patcher.extensions.InstructionExtensions.addInstructions
 import app.morphe.patcher.extensions.InstructionExtensions.getInstruction
-import app.morphe.patcher.extensions.InstructionExtensions.replaceInstruction
 import app.morphe.patcher.methodCall
 import app.morphe.patcher.opcode
 import app.morphe.patcher.patch.Patch
@@ -32,7 +31,6 @@ import app.morphe.patcher.util.addMethod
 import app.morphe.patcher.util.addPatchInterface
 import app.morphe.patcher.util.getFreeRegisterProvider
 import app.morphe.patcher.util.getReference
-import app.morphe.patcher.util.matchSingle
 import app.morphe.patcher.util.proxy.mutableTypes.MutableClass
 import app.morphe.patches.shared.misc.litho.context.ConversionContextToStringFingerprint
 import app.morphe.patches.shared.misc.litho.context.EXTENSION_CONTEXT_INTERFACE
@@ -305,7 +303,7 @@ internal fun sharedLithoFilterPatch(
 
                     constructor.addInstruction(
                         superConstructorIndex + 1,
-                        "invoke-static/range { v$sectionRegister .. v$sectionRegister }, $EXTENSION_CLASS->" +
+                        "invoke-static { v$sectionRegister }, $EXTENSION_CLASS->" +
                                 "addListSection($EXTENSION_LIST_SECTION_INTERFACE)V"
                     )
                 }
@@ -348,6 +346,35 @@ internal fun sharedLithoFilterPatch(
                         """
                     )
                 }
+            }
+
+            // The decorator of an element laid out on the main thread is in a holder.
+            // Its item is the element, or another item that has the view of the element, such as a native item.
+            // The other items are not removed, as they can show more than the element.
+            val listItemType = ElementItemConstructorFingerprint.originalClassDef.type
+            mutableClassDefBy(
+                ElementPresenterDecoratorFingerprint.instructionMatches.last().methodReference.definingClass
+            ).apply {
+                val decoratorField = fields.single()
+
+                addPatchInterface(
+                    EXTENSION_LIST_ITEM_DECORATOR_INTERFACE,
+                    "patch_getListItem",
+                    """
+                        iget-object v0, p0, $decoratorField
+                        instance-of v1, v0, $EXTENSION_LIST_ITEM_DECORATOR_INTERFACE
+                        if-eqz v1, :no_item
+                        check-cast v0, $EXTENSION_LIST_ITEM_DECORATOR_INTERFACE
+                        invoke-interface { v0 }, $EXTENSION_LIST_ITEM_DECORATOR_INTERFACE->patch_getListItem()Ljava/lang/Object;
+                        move-result-object v0
+                        instance-of v1, v0, $listItemType
+                        if-nez v1, :has_item
+                        :no_item
+                        const/4 v0, 0x0
+                        :has_item
+                        return-object v0
+                    """
+                )
             }
 
             // Keep the observable lists, to remove the items from them.
@@ -430,7 +457,7 @@ internal fun sharedLithoFilterPatch(
                     // The released sections stop receiving the removed items.
                     ListSectionReleaseFingerprint.method.addInstruction(
                         0,
-                        "invoke-static/range { p0 .. p0 }, $EXTENSION_CLASS->" +
+                        "invoke-static { p0 }, $EXTENSION_CLASS->" +
                                 "removeListSection($EXTENSION_LIST_SECTION_INTERFACE)V"
                     )
 
@@ -600,11 +627,11 @@ internal fun sharedLithoFilterPatch(
             val stickyHeadersClass = StickyHeadersFingerprint.classDef
             StickyHeaderCreateFingerprint.let {
                 val currentId = it.instructionMatches.last().methodReference
-                val headerList = stickyHeaderCurrentIdFingerprint(currentId.definingClass, currentId.name).matchSingle()
+                val headerList = stickyHeaderCurrentIdFingerprint(currentId.definingClass, currentId.name).match()
                 val headerIndexField = headerList.instructionMatches[0].fieldReference
                 val headerEntriesField = headerList.instructionMatches[1].fieldReference
                 val entryType = headerList.instructionMatches[3].instruction.getReference<TypeReference>()!!.type
-                val entryPositionField = stickyHeaderEntryCompareFingerprint(entryType).matchSingle()
+                val entryPositionField = stickyHeaderEntryCompareFingerprint(entryType).match()
                     .instructionMatches.first().fieldReference
                 val headerListField = stickyHeadersClass.instanceFields.single { field ->
                     field.type == currentId.definingClass
@@ -637,60 +664,6 @@ internal fun sharedLithoFilterPatch(
 
             // endregion
 
-            // region Scroll position
-
-            // A list, such as the search results, saves its scroll position when it is left, such as when a video
-            // is opened, and shows it again when the list is loaded again. The position is not saved if an item
-            // before it was removed or changed since the list was loaded, and the list is then shown from the top.
-            // The removed items of the filtered elements are such items. The list is loaded again with them,
-            // so the saved position is moved by the items removed before it.
-            ListSaveScrollPositionFingerprint.let {
-                val observerType = it.instructionMatches[0].fieldReference.type
-
-                val notifyItemsRemoved = ObservableListRemoveFingerprint
-                    .instructionMatches.first().methodReference.let { notify ->
-                        if (notify.parameterTypes.size == 2) {
-                            notify
-                        } else {
-                            listNotifyItemRemovedFingerprint(notify.definingClass, notify.name)
-                                .instructionMatches.first().methodReference
-                        }
-                    }
-                val itemsRemovedMethodName = listNotifyItemsRemovedFingerprint(
-                    notifyItemsRemoved.definingClass,
-                    notifyItemsRemoved.name
-                ).instructionMatches.first().methodReference.name
-
-                listObserverItemsRemovedFingerprint(observerType, itemsRemovedMethodName)
-                    .method.addInstruction(
-                        0,
-                        "invoke-static { p0, p1, p2 }, $EXTENSION_CLASS->onListItemsRemoved(Ljava/lang/Object;II)V"
-                    )
-
-                listObserverReloadFingerprint(observerType).method.addInstruction(
-                    0,
-                    "invoke-static { p0 }, $EXTENSION_CLASS->onListReloaded(Ljava/lang/Object;)V"
-                )
-
-                it.method.apply {
-                    val observerIndex = it.instructionMatches[0].index
-                    val observerRegister = getInstruction<TwoRegisterInstruction>(observerIndex).registerA
-                    val notSavedIndex = it.instructionMatches[3].index
-                    val positionRegister = getInstruction<OneRegisterInstruction>(notSavedIndex).registerA
-
-                    replaceInstruction(notSavedIndex, "nop")
-                    addInstructions(
-                        observerIndex + 1,
-                        """
-                            invoke-static { v$observerRegister, v$positionRegister }, $EXTENSION_CLASS->getScrollPosition(Ljava/lang/Object;I)I
-                            move-result v$positionRegister
-                        """
-                    )
-                }
-            }
-
-            // endregion
-
             // region Filtered views
 
             // A filtered view of a list, such as the related videos of the watch page in landscape, keeps the
@@ -703,33 +676,19 @@ internal fun sharedLithoFilterPatch(
                 it.method.apply {
                     val positionsField = it.instructionMatches[0].fieldReference
                     val notifyIndex = it.instructionMatches[3].index
-                    val notifyMethod = it.instructionMatches[3].methodReference
                     val notifyCall = getInstruction<FiveRegisterInstruction>(notifyIndex)
                     val viewRegister = notifyCall.registerC
                     val startRegister = notifyCall.registerD
-                    val countRegister = notifyCall.registerE
                     // The number of items removed from the list.
                     val removedCountRegister = implementation!!.registerCount - 1
-                    val positionsRegister = getFreeRegisterProvider(
-                        notifyIndex,
-                        1,
-                        viewRegister,
-                        startRegister,
-                        countRegister,
-                        removedCountRegister
-                    ).getFreeRegister()
 
-                    // The notification keeps its labels, and the method returns after it.
-                    replaceInstruction(
+                    // The positions are moved back, so the method returns after the notification.
+                    addInstruction(notifyIndex + 1, "return-void")
+                    addInstructionsAtControlFlowLabel(
                         notifyIndex,
-                        "iget-object v$positionsRegister, v$viewRegister, $positionsField"
-                    )
-                    addInstructions(
-                        notifyIndex + 1,
                         """
-                            invoke-static { v$positionsRegister, v$startRegister, v$removedCountRegister }, $EXTENSION_CLASS->moveFilteredViewPositionsBack(Ljava/util/ArrayList;II)V
-                            invoke-virtual { v$viewRegister, v$startRegister, v$countRegister }, $notifyMethod
-                            return-void
+                            iget-object t0, v$viewRegister, $positionsField
+                            invoke-static { t0, v$startRegister, v$removedCountRegister }, $EXTENSION_CLASS->moveFilteredViewPositionsBack(Ljava/util/ArrayList;II)V
                         """
                     )
                 }

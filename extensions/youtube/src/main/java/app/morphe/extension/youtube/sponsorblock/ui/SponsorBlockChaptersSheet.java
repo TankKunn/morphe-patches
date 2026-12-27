@@ -12,10 +12,8 @@ import static app.morphe.extension.shared.StringRef.str;
 import android.content.Context;
 import android.content.res.ColorStateList;
 import android.graphics.Bitmap;
-import android.graphics.BitmapFactory;
 import android.graphics.Color;
 import android.graphics.drawable.Drawable;
-import android.graphics.drawable.GradientDrawable;
 import android.graphics.drawable.RippleDrawable;
 import android.text.TextUtils;
 import android.view.Gravity;
@@ -29,23 +27,20 @@ import androidx.annotation.Nullable;
 
 import com.google.protobuf.MessageLite;
 
-import java.io.IOException;
-import java.io.InputStream;
-import java.net.HttpURLConnection;
 import java.util.List;
 import java.util.Locale;
 
 import app.morphe.extension.shared.Logger;
 import app.morphe.extension.shared.ResourceUtils;
 import app.morphe.extension.shared.Utils;
-import app.morphe.extension.shared.requests.Requester;
 import app.morphe.extension.shared.theme.ThemeUtils;
+import app.morphe.extension.shared.ui.CustomDialog;
 import app.morphe.extension.shared.ui.Dim;
 import app.morphe.extension.shared.ui.SheetBottomDialog;
+import app.morphe.extension.shared.ui.ThumbnailLoader;
 import app.morphe.extension.youtube.patches.VideoInformation;
 import app.morphe.extension.youtube.patches.utils.ProtoNode;
 import app.morphe.extension.youtube.shared.PipDismissHelper;
-import app.morphe.extension.youtube.videoplayer.LegacyPlayerControlButton;
 
 /**
  * Sheet of the chapters in the seekbar, shown when the chapter title next to the video time is
@@ -70,8 +65,7 @@ public final class SponsorBlockChaptersSheet {
 
     private static final int THUMBNAIL_WIDTH = Dim.dp(112);
     private static final int THUMBNAIL_HEIGHT = Dim.dp(63);
-    private static final int CORNER_RADIUS = Dim.dp8;
-    private static final int THUMBNAIL_TIMEOUT_MILLISECONDS = 10_000;
+    private static final int CORNER_RADIUS_DP = 8;
 
     /**
      * Field numbers of the thumbnail details message and its thumbnails.
@@ -101,17 +95,12 @@ public final class SponsorBlockChaptersSheet {
         final int foregroundColor = ThemeUtils.getAppForegroundColor();
         final long videoTime = VideoInformation.getVideoTime();
 
-        SheetBottomDialog.DraggableLinearLayout mainLayout = SheetBottomDialog.createMainLayout(
-                context, LegacyPlayerControlButton.getDialogBackgroundColor());
+        LinearLayout mainLayout = SheetBottomDialog.createMainLayout(context);
+        // Less than other sheets, as the rows have a padding of their own.
+        mainLayout.setPadding(Dim.dp8, 0, Dim.dp8, Dim.dp8);
+        mainLayout.addView(SheetBottomDialog.createTitle(context, str("morphe_sb_chapters_sheet_title")));
 
-        LinearLayout contentLayout = new LinearLayout(context);
-        contentLayout.setOrientation(LinearLayout.VERTICAL);
-        contentLayout.setPadding(Dim.dp8, 0, Dim.dp8, Dim.dp8);
-        contentLayout.addView(SheetBottomDialog.createTitle(context,
-                str("morphe_sb_chapters_sheet_title"), foregroundColor));
-
-        SheetBottomDialog.SlideDialog dialog = SheetBottomDialog.createSlideDialog(
-                context, mainLayout, LegacyPlayerControlButton.fadeInDuration);
+        SheetBottomDialog.SlideDialog dialog = SheetBottomDialog.createSlideDialog(context, mainLayout);
 
         LinearLayout listLayout = new LinearLayout(context);
         listLayout.setOrientation(LinearLayout.VERTICAL);
@@ -128,11 +117,7 @@ public final class SponsorBlockChaptersSheet {
             }
         }
 
-        ScrollView scrollView = SheetBottomDialog.createCappedScrollView(context);
-        scrollView.addView(listLayout);
-        contentLayout.addView(scrollView, new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT, 1.0f));
-        mainLayout.addView(contentLayout);
+        ScrollView scrollView = SheetBottomDialog.addScrollableContent(mainLayout, listLayout);
 
         if (currentRow != null) {
             View row = currentRow;
@@ -150,13 +135,15 @@ public final class SponsorBlockChaptersSheet {
         row.setGravity(Gravity.CENTER_VERTICAL);
         row.setPadding(Dim.dp8, Dim.dp8, Dim.dp8, Dim.dp8);
         row.setBackground(new RippleDrawable(
-                ColorStateList.valueOf(withAlpha(foregroundColor, RIPPLE_ALPHA)),
-                isCurrent ? createRoundedRectangle(withAlpha(foregroundColor, CURRENT_CHAPTER_ALPHA)) : null,
-                createRoundedRectangle(Color.WHITE)));
+                ColorStateList.valueOf(Utils.withAlpha(foregroundColor, RIPPLE_ALPHA)),
+                isCurrent ? CustomDialog.createRoundedBackground(CORNER_RADIUS_DP,
+                        Utils.withAlpha(foregroundColor, CURRENT_CHAPTER_ALPHA)) : null,
+                CustomDialog.createRoundedBackground(CORNER_RADIUS_DP, Color.WHITE)));
         row.setOnClickListener(v -> onClick.run());
 
         ImageView thumbnail = new ImageView(context);
-        thumbnail.setBackground(createRoundedRectangle(withAlpha(foregroundColor, THUMBNAIL_BACKGROUND_ALPHA)));
+        thumbnail.setBackground(CustomDialog.createRoundedBackground(CORNER_RADIUS_DP,
+                Utils.withAlpha(foregroundColor, THUMBNAIL_BACKGROUND_ALPHA)));
         thumbnail.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
         Drawable logo = chapter.isSponsorBlock() ? ResourceUtils.getDrawable("morphe_sb_logo") : null;
         if (logo != null) {
@@ -197,32 +184,17 @@ public final class SponsorBlockChaptersSheet {
 
     private static void loadThumbnail(ImageView imageView, MessageLite thumbnailDetails) {
         Utils.runOnBackgroundThread(() -> {
-            String url = null;
             try {
-                url = getThumbnailUrl(thumbnailDetails);
+                String url = getThumbnailUrl(thumbnailDetails);
                 if (url == null) {
                     Logger.printDebug(() -> "Chapter thumbnail has no url");
                     return;
                 }
 
-                HttpURLConnection connection = Requester.openConnection(url);
-                connection.setConnectTimeout(THUMBNAIL_TIMEOUT_MILLISECONDS);
-                connection.setReadTimeout(THUMBNAIL_TIMEOUT_MILLISECONDS);
-                Bitmap bitmap;
-                try (InputStream input = connection.getInputStream()) {
-                    bitmap = BitmapFactory.decodeStream(input);
-                } finally {
-                    connection.disconnect();
+                Bitmap bitmap = ThumbnailLoader.downloadImage(url, null);
+                if (bitmap != null) {
+                    Utils.runOnMainThread(() -> imageView.setImageBitmap(bitmap));
                 }
-                if (bitmap == null) {
-                    String failedUrl = url;
-                    Logger.printDebug(() -> "Could not decode chapter thumbnail: " + failedUrl);
-                    return;
-                }
-                Utils.runOnMainThread(() -> imageView.setImageBitmap(bitmap));
-            } catch (IOException ex) {
-                String failedUrl = url;
-                Logger.printInfo(() -> "Could not load chapter thumbnail: " + failedUrl, ex);
             } catch (Exception ex) {
                 Logger.printException(() -> "loadThumbnail failure", ex);
             }
@@ -271,16 +243,5 @@ public final class SponsorBlockChaptersSheet {
         return seconds >= 3600
                 ? String.format(Locale.US, "%d:%02d:%02d", seconds / 3600, (seconds / 60) % 60, seconds % 60)
                 : String.format(Locale.US, "%d:%02d", seconds / 60, seconds % 60);
-    }
-
-    private static int withAlpha(int color, int alpha) {
-        return (color & 0x00FFFFFF) | (alpha << 24);
-    }
-
-    private static GradientDrawable createRoundedRectangle(int color) {
-        GradientDrawable drawable = new GradientDrawable();
-        drawable.setColor(color);
-        drawable.setCornerRadius(CORNER_RADIUS);
-        return drawable;
     }
 }

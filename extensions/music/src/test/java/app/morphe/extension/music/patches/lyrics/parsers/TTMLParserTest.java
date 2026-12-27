@@ -292,6 +292,28 @@ public class TTMLParserTest {
     }
 
     @Test
+    public void emptySidecarTransliterationKeepsTheFollowingLines() {
+        String ttml = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>"
+                + "<tt xmlns=\"http://www.w3.org/ns/ttml\""
+                + " xmlns:itunes=\"http://music.apple.com/lyric-ttml-internal\">"
+                + "<head><iTunesMetadata><transliterations>"
+                + "<transliteration xml:lang=\"ja-Latn\">"
+                + "<text for=\"L1\"></text>"
+                + "<text for=\"L2\"><span begin=\"00:02.000\" end=\"00:03.000\">waraitai</span></text>"
+                + "</transliteration></transliterations></iTunesMetadata></head>"
+                + "<body><div>"
+                + "<p itunes:key=\"L1\" begin=\"00:01.000\" end=\"00:02.000\">Hello</p>"
+                + "<p itunes:key=\"L2\" begin=\"00:02.000\" end=\"00:03.000\">"
+                + "<span begin=\"00:02.000\" end=\"00:03.000\">笑いたい</span></p>"
+                + "</div></body></tt>";
+        Lyrics lyrics = TTMLParser.ttmlToLyrics(ttml, "TestProvider", null);
+        assertNotNull(lyrics);
+        assertEquals(2, lyrics.lines().size());
+        assertNotNull(lyrics.romanization());
+        assertEquals("waraitai", lyrics.romanization().get(1).text());
+    }
+
+    @Test
     public void partialSidecarAlignmentLeavesWordsCleanForWholeLineMode() {
         String ttml = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>"
                 + "<tt xmlns=\"http://www.w3.org/ns/ttml\""
@@ -391,6 +413,25 @@ public class TTMLParserTest {
         assertTrue(lyrics.credits().contains("Title: Bohemian Rhapsody"));
         assertTrue(lyrics.credits().contains("Artist: Queen"));
         assertTrue(lyrics.credits().contains("Album: A Night at the Opera"));
+    }
+
+    @Test
+    public void parsesAgentNameAttributeChildAndMissingNameFallbackSeparately() {
+        String named = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>"
+                + "<tt xmlns=\"http://www.w3.org/ns/ttml\""
+                + " xmlns:ttm=\"http://www.w3.org/ns/ttml#metadata\">"
+                + "<head>"
+                + "<ttm:agent xml:id=\"v1\" type=\"person\" name=\"Alice\"/>"
+                + "<ttm:agent xml:id=\"v2\" type=\"person\"><ttm:name>Bob</ttm:name></ttm:agent>"
+                + "<ttm:agent xml:id=\"v3\" type=\"person\"/>"
+                + "</head><body><div><p begin=\"00:01.000\" end=\"00:02.000\" ttm:agent=\"v1\">Hello</p>"
+                + "</div></body></tt>";
+        Lyrics lyrics = TTMLParser.ttmlToLyrics(named, "Unison", null);
+        assertNotNull(lyrics);
+        assertNotNull(lyrics.agentNames());
+        assertEquals("Alice", lyrics.agentNames().get("v1"));
+        assertEquals("Bob", lyrics.agentNames().get("v2"));
+        assertFalse(lyrics.agentNames().containsKey("v3"));
     }
 
     @Test

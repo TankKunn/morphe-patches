@@ -20,7 +20,6 @@ import android.content.Intent;
 import android.content.pm.ServiceInfo;
 import android.os.Build;
 import android.os.IBinder;
-import android.os.PowerManager;
 
 import androidx.annotation.Nullable;
 
@@ -40,6 +39,9 @@ import app.morphe.extension.shared.Logger;
 import app.morphe.extension.shared.ResourceType;
 import app.morphe.extension.shared.ResourceUtils;
 import app.morphe.extension.shared.Utils;
+import app.morphe.extension.shared.cast.CastConnection;
+import app.morphe.extension.shared.cast.CastDeviceFinder;
+import app.morphe.extension.shared.cast.StreamingLocks;
 import app.morphe.extension.youtube.settings.Settings;
 
 /**
@@ -76,7 +78,7 @@ public final class CastAdFreeService extends Service {
     private static final int NOTIFICATION_ID = NOTIFICATION_CHANNEL.hashCode();
     private static final int PROGRESS_MAX = 100;
     private static final String CAST_FOLDER = "morphe_cast";
-    private static final String WAKE_LOCK_TAG = "Morphe:CastAdFree";
+    private static final String LOCK_TAG = "Morphe:CastAdFree";
     /**
      * The stream urls expire after about 6 hours, so no cast lasts longer.
      */
@@ -138,7 +140,7 @@ public final class CastAdFreeService extends Service {
     @Nullable
     private volatile CastMediaSession mediaSession;
     @Nullable
-    private PowerManager.WakeLock wakeLock;
+    private StreamingLocks locks;
     private String deviceName = "";
     private volatile boolean paused;
     private int lastProgress = -1;
@@ -213,13 +215,34 @@ public final class CastAdFreeService extends Service {
             startForeground(NOTIFICATION_ID, notification);
         }
 
-        PowerManager powerManager = (PowerManager) getSystemService(Context.POWER_SERVICE);
-        wakeLock = powerManager.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, WAKE_LOCK_TAG);
-        wakeLock.acquire(MAX_CAST_MILLISECONDS);
+        locks = new StreamingLocks(this, LOCK_TAG);
+        locks.acquire(MAX_CAST_MILLISECONDS);
 
         Thread thread = new Thread(() -> runCast(new Video(videoId, startSeconds), host, port), "Morphe cast");
         worker = thread;
         thread.start();
+    }
+
+    /**
+     * @return If the connection was set. Not set if the cast was stopped or replaced while the thread connected.
+     */
+    private synchronized boolean setConnection(CastConnection castConnection) {
+        if (worker != Thread.currentThread()) {
+            return false;
+        }
+        connection = castConnection;
+        return true;
+    }
+
+    /**
+     * @return If the server was set. Not set if the cast was stopped or replaced.
+     */
+    private synchronized boolean setServer(CastStreamServer streamServer) {
+        if (worker != Thread.currentThread()) {
+            return false;
+        }
+        server = streamServer;
+        return true;
     }
 
     private void runCast(Video first, InetAddress host, int port) {
@@ -231,11 +254,17 @@ public final class CastAdFreeService extends Service {
                 CastStreams streams = CastStreams.fetch(video.id());
                 if (castConnection == null) {
                     castConnection = new CastConnection(host, port);
-                    connection = castConnection;
+                    if (!setConnection(castConnection)) {
+                        castConnection.close();
+                        return;
+                    }
                     castConnection.launch();
 
-                    streamServer = new CastStreamServer(castConnection.getLocalAddress(), host);
-                    server = streamServer;
+                    streamServer = new CastStreamServer(host);
+                    if (!setServer(streamServer)) {
+                        streamServer.close();
+                        return;
+                    }
                 }
 
                 // Each video has its own urls, so the receiver does not reuse what it has of the previous one.
@@ -258,7 +287,9 @@ public final class CastAdFreeService extends Service {
             }
         } catch (CastStreams.NoStreamsException ex) {
             Logger.printInfo(() -> "Video cannot be cast: " + ex.getMessage());
-            Utils.showToastLong(str("morphe_cast_ad_free_no_streams"));
+            if (worker == Thread.currentThread()) {
+                Utils.showToastLong(str("morphe_cast_ad_free_no_streams"));
+            }
         } catch (IOException | JSONException ex) {
             if (!Thread.currentThread().isInterrupted()) {
                 Logger.printException(() -> "Cast failed", ex);
@@ -313,8 +344,8 @@ public final class CastAdFreeService extends Service {
         session.setVolume(castConnection.getVolumeLevel());
         paused = false;
         CastConnection.Listener listener = createListener(castConnection, streams.title);
-        CastConnection.Media media = new CastConnection.Media(streams.title, thumbnailUrl(video.id()),
-                video.startSeconds(), textTracks, captionsTrackId(streams.captionsIndex(captionsVssId)));
+        CastConnection.Media media = new CastConnection.Media(streams.title, null, thumbnailUrl(video.id()),
+                video.startSeconds(), false, textTracks, captionsTrackId(streams.captionsIndex(captionsVssId)));
 
         // DASH plays the qualities of one codec, and adapts to the network.
         // Receivers without a DASH player get one file instead.
@@ -374,7 +405,7 @@ public final class CastAdFreeService extends Service {
                     started = true;
                 }
                 if (started && state.equals("IDLE") && status.has("idleReason")) {
-                    final String idleReason = status.optString("idleReason");
+                    String idleReason = status.optString("idleReason");
                     // A session of the Cast menu stays connected, so the app can cast the next video.
                     if (idleReason.equals("FINISHED") && CastMenuLounge.isConnected()) {
                         Logger.printDebug(() -> "Video finished, waiting for the next video");
@@ -468,14 +499,21 @@ public final class CastAdFreeService extends Service {
 
     private void closeCast(boolean stopReceiverApp) {
         nextVideo.set(null);
-        Thread thread = worker;
-        worker = null;
+        Thread thread;
+        CastConnection castConnection;
+        CastStreamServer mediaServer;
+        synchronized (this) {
+            thread = worker;
+            worker = null;
+            castConnection = connection;
+            connection = null;
+            mediaServer = server;
+            server = null;
+        }
         if (thread != null) {
             thread.interrupt();
         }
 
-        CastConnection castConnection = connection;
-        connection = null;
         if (castConnection != null) {
             Utils.runOnBackgroundThread(() -> {
                 if (stopReceiverApp) {
@@ -495,8 +533,6 @@ public final class CastAdFreeService extends Service {
             session.release();
         }
 
-        CastStreamServer mediaServer = server;
-        server = null;
         if (mediaServer != null) {
             try {
                 mediaServer.close();
@@ -505,10 +541,10 @@ public final class CastAdFreeService extends Service {
             }
         }
 
-        if (wakeLock != null && wakeLock.isHeld()) {
-            wakeLock.release();
+        if (locks != null) {
+            locks.release();
+            locks = null;
         }
-        wakeLock = null;
         paused = false;
         lastProgress = -1;
 

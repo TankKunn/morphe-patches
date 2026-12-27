@@ -12,6 +12,7 @@ import app.morphe.extension.shared.Logger;
 import app.morphe.extension.shared.Utils;
 import app.morphe.extension.shared.settings.SharedYouTubeSettings;
 import app.morphe.extension.shared.ui.CustomDialog;
+import app.morphe.extension.shared.utils.ActivityUtils;
 
 @SuppressWarnings("unused")
 public class CheckWatchHistoryDomainNameResolutionPatch {
@@ -70,7 +71,7 @@ public class CheckWatchHistoryDomainNameResolutionPatch {
                 }
 
                 Utils.runOnMainThread(() -> {
-                    if (context.isFinishing() || context.isDestroyed()) {
+                    if (!ActivityUtils.isActive(context)) {
                         Logger.printInfo(() -> "Activity is finishing, skipping watch history dialog warning");
                         return;
                     }
@@ -83,7 +84,8 @@ public class CheckWatchHistoryDomainNameResolutionPatch {
                                     () -> SharedYouTubeSettings.CHECK_WATCH_HISTORY_DOMAIN_NAME.save(false))
                             .build();
 
-                    Utils.showDialog(context, customDialog.getDialog(), false, null);
+                    customDialog.getDialog().setCancelable(false);
+                    customDialog.show();
                 });
             } catch (Exception ex) {
                 Logger.printException(() -> "checkDnsResolver failure", ex);

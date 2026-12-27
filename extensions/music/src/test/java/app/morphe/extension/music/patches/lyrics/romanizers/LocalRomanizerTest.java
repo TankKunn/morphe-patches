@@ -374,10 +374,10 @@ public class LocalRomanizerTest {
         Path file = Files.createTempFile("pinyin-context-test", ".bin");
         file.toFile().deleteOnExit();
         WordReadingTable.Builder builder =
-                new WordReadingTable.Builder(file, JiebaSegmentStore.MAGIC, 1 << 10);
+                new WordReadingTable.Builder(file, WordListStore.JIEBA.magic, 1 << 10);
         for (int i = 0; i < words.length; i++) builder.put(words[i], readings[i]);
         builder.finish(0);
-        return WordReadingTable.open(file, JiebaSegmentStore.MAGIC);
+        return WordReadingTable.open(file, WordListStore.JIEBA.magic);
     }
 
     @Test
@@ -406,6 +406,15 @@ public class LocalRomanizerTest {
         // "长" alone: no longer word, so the isolated reading must be used instead.
         assertNull(LocalRomanizer.contextualPinyinSyllableReading("长", "长", table));
         assertNull(LocalRomanizer.contextualPinyinSyllableReading("长", "长啊", table));
+    }
+
+    @Test
+    public void backgroundHanInJapaneseSongIsNotForcedToJapanese() {
+        String background = "為你彈奏";
+        LocalRomanizer.Result result = LocalRomanizer.romanize(
+                List.of("こんにちは", background), new boolean[]{false, true});
+        assertNotNull(result);
+        assertEquals(background, result.lines.get(1));
     }
 
     @Test

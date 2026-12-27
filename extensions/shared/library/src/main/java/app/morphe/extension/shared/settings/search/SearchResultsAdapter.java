@@ -1,6 +1,7 @@
 /*
  * Copyright 2026 Morphe.
  * https://github.com/MorpheApp/morphe-patches/pull/2712
+ * https://github.com/MorpheApp/morphe-patches/pull/6591
  *
  * Original hard forked code:
  * https://github.com/ReVanced/revanced-patches/commit/724e6d61b2ecd868c1a9a37d465a688e83a74799
@@ -16,6 +17,7 @@ package app.morphe.extension.shared.settings.search;
 import android.animation.AnimatorSet;
 import android.animation.ArgbEvaluator;
 import android.animation.ObjectAnimator;
+import android.app.Dialog;
 import android.content.Context;
 import android.graphics.Typeface;
 import android.os.Handler;
@@ -29,6 +31,7 @@ import android.util.TypedValue;
 import android.view.LayoutInflater;
 import android.view.View;
 import android.view.ViewGroup;
+import android.view.Window;
 import android.widget.AbsListView;
 import android.widget.ArrayAdapter;
 import android.widget.ImageView;
@@ -52,10 +55,12 @@ import app.morphe.extension.shared.settings.preference.ColorPickerPreference;
 import app.morphe.extension.shared.settings.preference.CustomDialogListPreference;
 import app.morphe.extension.shared.settings.preference.NewIndicatorSpan;
 import app.morphe.extension.shared.settings.preference.NewSettingsIndicator;
+import app.morphe.extension.shared.settings.preference.SwitchesDialogPreference;
 import app.morphe.extension.shared.settings.preference.URLLinkPreference;
 import app.morphe.extension.shared.theme.ThemeUtils;
 import app.morphe.extension.shared.ui.ColorDot;
 import app.morphe.extension.shared.ui.Dim;
+import app.morphe.extension.shared.ui.ViewTree;
 
 /**
  * Adapter for displaying search results in overlay ListView with ViewHolder pattern.
@@ -68,6 +73,8 @@ public class SearchResultsAdapter extends ArrayAdapter<BaseSearchResultItem> {
     protected AnimatorSet currentAnimator;
 
     protected static final int BLINK_DURATION = 400;
+    /** After the row was scrolled to, so its dialog opens over the highlighted row. */
+    private static final long SWITCHES_DIALOG_DELAY_MILLISECONDS = 500;
     protected static final int PAUSE_BETWEEN_BLINKS = 100;
 
     protected static final int ID_PREFERENCE_TITLE = ResourceUtils.getIdentifierOrThrow(
@@ -118,7 +125,10 @@ public class SearchResultsAdapter extends ArrayAdapter<BaseSearchResultItem> {
     @Override
     public int getItemViewType(int position) {
         BaseSearchResultItem item = getItem(position);
-        return item == null ? 0 : item.preferenceType.ordinal();
+        if (item == null) return 0;
+        // A custom view belongs to its row and must not be handed to another one.
+        if (item.preferenceType == BaseSearchResultItem.ViewType.CUSTOM_VIEW) return IGNORE_ITEM_VIEW_TYPE;
+        return item.preferenceType.ordinal();
     }
 
     @Override
@@ -131,6 +141,7 @@ public class SearchResultsAdapter extends ArrayAdapter<BaseSearchResultItem> {
     public View getView(int position, @Nullable View convertView, @NonNull ViewGroup parent) {
         BaseSearchResultItem item = getItem(position);
         if (item == null) return new View(getContext());
+        if (item instanceof BaseSearchResultItem.ViewItem viewItem) return viewItem.view;
         // Use the ViewType enum.
         BaseSearchResultItem.ViewType viewType = item.preferenceType;
         // Create or reuse preference view based on type.
@@ -141,7 +152,9 @@ public class SearchResultsAdapter extends ArrayAdapter<BaseSearchResultItem> {
     public boolean isEnabled(int position) {
         BaseSearchResultItem item = getItem(position);
         // Disable for NO_RESULTS items to prevent ripple/selection.
-        return item != null && item.preferenceType != BaseSearchResultItem.ViewType.NO_RESULTS;
+        // Custom views handle their own clicks.
+        return item != null && item.preferenceType != BaseSearchResultItem.ViewType.NO_RESULTS
+                && item.preferenceType != BaseSearchResultItem.ViewType.CUSTOM_VIEW;
     }
 
     /**
@@ -150,7 +163,7 @@ public class SearchResultsAdapter extends ArrayAdapter<BaseSearchResultItem> {
      * Thanks to {@link #getItemViewType(int)} and {@link #getViewTypeCount()}, ListView knows
      * how many different row types exist and keeps a separate "recycling pool" for each.
      * That means convertView passed here is ALWAYS of the correct type for this position.
-     * So only need to check if (view == null), and if so – inflate a new layout and create the proper ViewHolder.
+     * So only need to check if (view == null), and if so - inflate a new layout and create the proper ViewHolder.
      */
     protected View createPreferenceView(BaseSearchResultItem item, View convertView,
                                         BaseSearchResultItem.ViewType viewType, ViewGroup parent) {
@@ -342,7 +355,15 @@ public class SearchResultsAdapter extends ArrayAdapter<BaseSearchResultItem> {
     /**
      * Navigates to the settings screen containing the given search result item and triggers scrolling.
      */
-    protected void navigateAndScrollToPreference(BaseSearchResultItem item) {
+    public void navigateAndScrollToPreference(BaseSearchResultItem item) {
+        navigateAndScrollToPreference(item, false);
+    }
+
+    public void navigateAndScrollToPreferenceAccurately(BaseSearchResultItem item) {
+        navigateAndScrollToPreference(item, true);
+    }
+
+    private void navigateAndScrollToPreference(BaseSearchResultItem item, boolean accurateScrolling) {
         // No navigation for URL_LINK items.
         if (item.preferenceType == BaseSearchResultItem.ViewType.URL_LINK) return;
 
@@ -350,21 +371,43 @@ public class SearchResultsAdapter extends ArrayAdapter<BaseSearchResultItem> {
         if (targetScreen == null) return;
         if (!(item instanceof BaseSearchResultItem.PreferenceSearchItem prefItem)) return;
 
-        Preference targetPreference = prefItem.preference;
+        // A switch of a dialog is not in the list, so its row is the target.
+        SwitchesDialogPreference switchesDialog =
+                prefItem.preference.getParent() instanceof SwitchesDialogPreference group ? group : null;
+        Preference targetPreference = switchesDialog != null ? switchesDialog : prefItem.preference;
 
-        if (targetScreen == fragment.getPreferenceScreenForSearch()) {
+        PreferenceScreen subPage = searchViewController.getSubPage();
+        if (targetScreen == fragment.getPreferenceScreenForSearch() || targetScreen == subPage) {
             searchViewController.closeSearch();
         }
 
-        fragment.getView().post(() -> {
+        // The view of the fragment is not shown while searching on a sub-page.
+        Window subPageWindow = subPage != null && subPage.getDialog() != null
+                ? subPage.getDialog().getWindow()
+                : null;
+        View postView = subPageWindow != null ? subPageWindow.getDecorView() : fragment.getView();
+        if (postView == null) return;
+        postView.post(() -> {
+            Dialog targetDialog = targetScreen.getDialog();
             ListView listView = targetScreen == fragment.getPreferenceScreenForSearch()
                     ? getPreferenceListView()
-                    : targetScreen.getDialog().findViewById(android.R.id.list);
+                    // The dialog is null if the sub-page was closed meanwhile.
+                    : targetDialog == null ? null : targetDialog.findViewById(android.R.id.list);
 
             if (listView == null) return;
 
             int targetPosition = findPreferencePosition(targetPreference, listView);
             if (targetPosition == -1) return;
+
+            // The switch that was found is in the dialog, so the dialog opens once its row is shown.
+            if (switchesDialog != null) {
+                listView.postDelayed(switchesDialog::showDialog, SWITCHES_DIALOG_DELAY_MILLISECONDS);
+            }
+
+            if (accurateScrolling) {
+                scrollPreferenceToTop(listView, targetPosition, 8);
+                return;
+            }
 
             int firstVisible = listView.getFirstVisiblePosition();
             int lastVisible = listView.getLastVisiblePosition();
@@ -421,6 +464,33 @@ public class SearchResultsAdapter extends ArrayAdapter<BaseSearchResultItem> {
         });
     }
 
+    private void scrollPreferenceToTop(ListView listView, int targetPosition, int attemptsLeft) {
+        if (attemptsLeft <= 0) {
+            highlightPreferenceAtPosition(listView, targetPosition);
+            return;
+        }
+
+        int firstVisible = listView.getFirstVisiblePosition();
+        int lastVisible = listView.getLastVisiblePosition();
+        if (targetPosition >= firstVisible && targetPosition <= lastVisible) {
+            View child = listView.getChildAt(targetPosition - firstVisible);
+            if (child != null) {
+                int scrollAmount = child.getTop() - listView.getListPaddingTop();
+                if (scrollAmount == 0) {
+                    highlightPreferenceAtPosition(listView, targetPosition);
+                    return;
+                }
+                listView.smoothScrollBy(scrollAmount, 0);
+                listView.postOnAnimation(
+                        () -> scrollPreferenceToTop(listView, targetPosition, attemptsLeft - 1));
+                return;
+            }
+        }
+
+        listView.setSelectionFromTop(targetPosition, listView.getListPaddingTop());
+        listView.postOnAnimation(() -> scrollPreferenceToTop(listView, targetPosition, attemptsLeft - 1));
+    }
+
     /**
      * Navigates to the final PreferenceScreen using preference keys or titles as fallback.
      */
@@ -444,7 +514,14 @@ public class SearchResultsAdapter extends ArrayAdapter<BaseSearchResultItem> {
         }
 
         if (targetPref instanceof PreferenceScreen targetScreen) {
-            handlePreferenceClick(targetScreen);
+            // The sub-page of the search is already open.
+            if (targetScreen != searchViewController.getSubPage()) {
+                // Otherwise the list of the page is first laid out above the keyboard,
+                // and resizing it can stop the scroll to the preference.
+                searchViewController.inputMethodManager.hideSoftInputFromWindow(
+                        searchViewController.searchView.getWindowToken(), 0);
+                handlePreferenceClick(targetScreen);
+            }
             return targetScreen;
         }
 
@@ -486,30 +563,11 @@ public class SearchResultsAdapter extends ArrayAdapter<BaseSearchResultItem> {
     protected ListView getPreferenceListView() {
         View fragmentView = fragment.getView();
         if (fragmentView != null) {
-            ListView listView = findListViewInViewGroup(fragmentView);
-            if (listView != null) {
+            if (ViewTree.find(fragmentView, view -> view instanceof ListView) instanceof ListView listView) {
                 return listView;
             }
         }
         return fragment.getActivity().findViewById(android.R.id.list);
-    }
-
-    /**
-     * Recursively searches for a ListView in a ViewGroup.
-     */
-    protected ListView findListViewInViewGroup(View view) {
-        if (view instanceof ListView) {
-            return (ListView) view;
-        }
-        if (view instanceof ViewGroup group) {
-            for (int i = 0; i < group.getChildCount(); i++) {
-                ListView result = findListViewInViewGroup(group.getChildAt(i));
-                if (result != null) {
-                    return result;
-                }
-            }
-        }
-        return null;
     }
 
     /**
@@ -537,17 +595,25 @@ public class SearchResultsAdapter extends ArrayAdapter<BaseSearchResultItem> {
 
     /**
      * Highlights a preference at the specified position with a blink effect.
+     * Jumps to the preference first if it is not shown.
      */
     protected void highlightPreferenceAtPosition(ListView listView, int position) {
-        int firstVisible = listView.getFirstVisiblePosition();
-        if (position < firstVisible || position > listView.getLastVisiblePosition()) {
+        Runnable blinkItem = () -> {
+            View itemView = listView.getChildAt(position - listView.getFirstVisiblePosition());
+            if (itemView != null) {
+                blinkView(itemView);
+            }
+        };
+
+        if (position >= listView.getFirstVisiblePosition() && position <= listView.getLastVisiblePosition()) {
+            blinkItem.run();
             return;
         }
 
-        View itemView = listView.getChildAt(position - firstVisible);
-        if (itemView != null) {
-            blinkView(itemView);
-        }
+        // The smooth scroll was dropped or stopped, such as if the list had no rows yet
+        // or was resized by the keyboard.
+        listView.setSelection(position);
+        listView.post(blinkItem);
     }
 
     /**
