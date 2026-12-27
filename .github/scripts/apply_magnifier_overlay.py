@@ -25,26 +25,43 @@ def overlay_settings(source: str, destination: Path) -> None:
     old = git_show(source, "extensions/youtube/src/main/java/app/morphe/extension/youtube/settings/Settings.java")
     current = destination.read_text(encoding="utf-8")
     start_marker = "    // Magnifier appearance settings are controlled in the player Style panel."
-    end_marker = "    // Video"
-    start = old.find(start_marker)
-    end = old.find(end_marker, start)
+    end_key = '"morphe_magnifier_border_color"'
     class_marker = "public class Settings extends SharedYouTubeSettings {"
-    if start < 0 or end < 0:
+    required = (
+        "MAGNIFIER_ENABLED",
+        "MAGNIFIER_BORDER_THICKNESS",
+        "MAGNIFIER_BORDER_OPACITY",
+        "MAGNIFIER_BORDER_COLOR",
+    )
+    # Anchor the block on the magnifier declarations themselves. The old
+    # "// Video" end marker also matches "// Video description (Player)", and
+    # after a sync the magnifier block is followed by whatever upstream section
+    # comes first ("// Ads"), so a header-based marker can copy hundreds of
+    # upstream settings into the block and duplicate them.
+    start = old.find(start_marker)
+    key = old.find(end_key, start) if start >= 0 else -1
+    end = old.find(");", key) if key >= 0 else -1
+    if start < 0 or key < 0 or end < 0:
         raise SystemExit("Magnifier settings block markers changed; refusing to overlay.")
-    block = old[start:end].rstrip()
+    block = old[start:end + len(");")].rstrip()
+    declarations = re.findall(
+        r"(?m)^\s*public static final \w+(?:<[^>]+>)?\s+(\w+)\s*=", block
+    )
+    if sorted(declarations) != sorted(required):
+        raise SystemExit(
+            "Magnifier settings block contains unexpected declarations; refusing to overlay: "
+            + ", ".join(declarations)
+        )
     if "MAGNIFIER_ENABLED" not in current:
         if class_marker not in current:
             raise SystemExit("Upstream Settings class marker changed; refusing to overlay.")
         current = current.replace(class_marker, class_marker + "\n" + block + "\n\n", 1)
     else:
-        required = (
-            "MAGNIFIER_ENABLED",
-            "MAGNIFIER_BORDER_THICKNESS",
-            "MAGNIFIER_BORDER_OPACITY",
-            "MAGNIFIER_BORDER_COLOR",
-        )
-        if not all(name in current for name in required):
-            raise SystemExit("Partial magnifier settings block found; refusing an unsafe overlay.")
+        for name in required:
+            if current.count(f" {name} =") != 1:
+                raise SystemExit(
+                    f"Expected exactly one {name} declaration; refusing an unsafe overlay."
+                )
         if current.count('"morphe_magnifier_enabled"') != 1:
             raise SystemExit("Expected exactly one magnifier preference key.")
     write_text(destination, current)
