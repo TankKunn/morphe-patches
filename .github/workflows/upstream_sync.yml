@@ -86,7 +86,10 @@ jobs:
           # Keep the fork's automation and policy files from the workflow's own
           # ref: the upstream dev branch may predate them, and dev must run the
           # same reviewed overlay/verifier and schedule-free issue cleanup as
-          # main instead of stale branch copies.
+          # main instead of stale branch copies. apply_magnifier_overlay.py
+          # anchors the Settings.java block on the magnifier declarations and
+          # validate_sync_tree.py rejects duplicate declarations, so an upstream
+          # layout change cannot silently duplicate settings again.
           git checkout "$GITHUB_SHA" -- \
             .gitattributes \
             .github/scripts/validate_sync_tree.py \
