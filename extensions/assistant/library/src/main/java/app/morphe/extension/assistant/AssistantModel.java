@@ -8,17 +8,17 @@
 package app.morphe.extension.assistant;
 
 import static app.morphe.extension.shared.StringRef.str;
+import static app.morphe.extension.shared.settings.Setting.ImportExport;
 
 import android.content.Context;
 import android.os.Build;
 import android.os.Handler;
 import android.os.Looper;
 
+import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 
 import com.google.common.util.concurrent.ListenableFuture;
-import com.google.mlkit.common.internal.CommonComponentRegistrar;
-import com.google.mlkit.common.sdkinternal.MlKitContext;
 import com.google.mlkit.genai.common.DownloadCallback;
 import com.google.mlkit.genai.common.FeatureStatus;
 import com.google.mlkit.genai.common.GenAiException;
@@ -39,7 +39,10 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Random;
 import java.util.Set;
+import java.util.concurrent.ExecutionException;
 import java.util.concurrent.Executor;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 
 import app.morphe.extension.assistant.AssistantCatalog.SettingEntry;
 import app.morphe.extension.assistant.AssistantKeywords.BuiltInMatch;
@@ -50,7 +53,7 @@ import app.morphe.extension.shared.settings.StringSetting;
 
 final class AssistantModel {
     private static final StringSetting LAST_STATUS =
-            new StringSetting("morphe_settings_assistant_last_status", "", false, false);
+            new StringSetting("morphe_settings_assistant_last_status", "", false, ImportExport.EXCLUDE);
 
     private static final String STATUS_AVAILABLE = "available";
     private static final String STATUS_DOWNLOADABLE = "downloadable";
@@ -84,6 +87,15 @@ final class AssistantModel {
 
     private static final Handler MAIN_HANDLER = new Handler(Looper.getMainLooper());
 
+    /**
+     * Guards the check-only / blocking generation API used by other extensions. The settings
+     * search path keeps its own (main-thread) lifecycle; this lock only serializes the callers
+     * that generate from a background thread, so two lyric tasks cannot race on the model.
+     */
+    private static final Object BLOCKING_LOCK = new Object();
+    private static final long STATUS_TIMEOUT_MS = 10_000L;
+    private static final long GENERATE_TIMEOUT_MS = 120_000L;
+
     @Nullable
     private static GenerativeModel generativeModel;
     @Nullable
@@ -114,22 +126,10 @@ final class AssistantModel {
         void onError();
     }
 
-    static final class ModelReply {
+    record ModelReply(List<MatchResult> exactMatches, List<MatchResult> partialMatches,
+                      List<BuiltInMatch> builtIns) {
         static final ModelReply EMPTY = new ModelReply(
                 Collections.emptyList(), Collections.emptyList(), Collections.emptyList());
-
-        final List<MatchResult> exactMatches;
-        final List<MatchResult> partialMatches;
-        final List<BuiltInMatch> builtIns;
-
-        ModelReply(
-                List<MatchResult> exactMatches,
-                List<MatchResult> partialMatches,
-                List<BuiltInMatch> builtIns) {
-            this.exactMatches = exactMatches;
-            this.partialMatches = partialMatches;
-            this.builtIns = builtIns;
-        }
     }
 
     private AssistantModel() {
@@ -144,6 +144,84 @@ final class AssistantModel {
 
     static boolean isReady() {
         return modelReady && !modelUnavailable && modelFutures != null;
+    }
+
+    /**
+     * Checks Gemini Nano without starting a download or touching the settings-search state.
+     * Only {@link FeatureStatus#AVAILABLE} counts as usable: a model that still has to be
+     * downloaded is not an installed model for the lyrics provider.
+     *
+     * <p>Must be called off the main thread; it blocks while ML Kit reports the status.
+     */
+    static boolean checkAvailable(Context context) {
+        synchronized (BLOCKING_LOCK) {
+            try {
+                ensureModel(context);
+                GenerativeModelFutures futures = modelFutures;
+                if (futures == null) {
+                    return false;
+                }
+                Integer status = futures.checkStatus().get(STATUS_TIMEOUT_MS, TimeUnit.MILLISECONDS);
+                return status != null && status == FeatureStatus.AVAILABLE;
+            } catch (Throwable ex) {
+                // ML Kit throws on phones without AICore.
+                Logger.printDebug(() -> "Gemini Nano availability check failed: " + ex);
+                return false;
+            }
+        }
+    }
+
+    /**
+     * Sends a prompt to Gemini Nano and waits for the text. Does not call {@link #cancelReply()}
+     * and does not touch {@link #pendingReply}, so a settings-search generation is not canceled.
+     * Must be called off the main thread.
+     *
+     * @return The reply text, or null if the model is unavailable, the request failed, or it
+     *         timed out. A null result lets the caller fall back to the next provider.
+     */
+    @Nullable
+    static String generateBlocking(Context context, String prompt) {
+        synchronized (BLOCKING_LOCK) {
+            ListenableFuture<GenerateContentResponse> future = null;
+            try {
+                ensureModel(context);
+                GenerativeModelFutures futures = modelFutures;
+                if (futures == null) {
+                    return null;
+                }
+                GenerateContentRequest.Builder builder =
+                        GenerateContentRequest.Companion.builder(new TextPart(prompt));
+                builder.setTemperature(STEADY_TEMPERATURE);
+                future = futures.generateContent(builder.build());
+                String text = extractResponseText(
+                        future.get(GENERATE_TIMEOUT_MS, TimeUnit.MILLISECONDS));
+                return text.isEmpty() ? null : text;
+            } catch (Throwable ex) {
+                if (future != null) {
+                    future.cancel(true);
+                }
+                logGenerationFailure(ex);
+                return null;
+            }
+        }
+    }
+
+    /**
+     * The model of the phone can fail at any time, and all callers have a fallback,
+     * so its failures are not shown as an error.
+     */
+    private static void logGenerationFailure(Throwable ex) {
+        if (ex instanceof ExecutionException || ex instanceof TimeoutException
+                || ex instanceof GenAiException) {
+            Logger.printInfo(() -> "Gemini Nano generation failed", (Exception) ex);
+        } else {
+            Logger.printException(() -> "Gemini Nano generation failure", ex);
+        }
+    }
+
+    /** @return The stable model name. */
+    static String modelName() {
+        return "Gemini Nano";
     }
 
     /**
@@ -190,25 +268,25 @@ final class AssistantModel {
         }
     }
 
-    private static void ensureModel(Context context) {
+    private static GenerativeModelFutures ensureModel(Context context) {
         if (!mlKitInitialized) {
-            MlKitContext.initializeIfNeeded(
-                    context.getApplicationContext(),
-                    Collections.singletonList(new CommonComponentRegistrar()));
+            MlKitInit.ensure(context);
             mlKitInitialized = true;
         }
-        if (modelFutures == null) {
+        GenerativeModelFutures futures = modelFutures;
+        if (futures == null) {
             generativeModel = Generation.INSTANCE.getClient();
-            modelFutures = GenerativeModelFutures.from(generativeModel);
+            futures = GenerativeModelFutures.from(generativeModel);
+            modelFutures = futures;
         }
+        return futures;
     }
 
     private static void checkStatus(Context context, StatusListener listener) {
         GenerativeModelFutures futures = null;
         try {
-            ensureModel(context);
-            futures = modelFutures;
-            final GenerativeModelFutures expectedFutures = futures;
+            futures = ensureModel(context);
+            GenerativeModelFutures expectedFutures = futures;
             ListenableFuture<Integer> statusFuture = futures.checkStatus();
             statusFuture.addListener(() -> {
                 if (expectedFutures != modelFutures) {
@@ -266,7 +344,7 @@ final class AssistantModel {
             return;
         }
         downloadInProgress = true;
-        final long[] totalBytes = {0L};
+        long[] totalBytes = {0L};
         try {
             modelFutures.download(new DownloadCallback() {
                 @Override
@@ -308,7 +386,7 @@ final class AssistantModel {
                 }
 
                 @Override
-                public void onDownloadFailed(GenAiException e) {
+                public void onDownloadFailed(@NonNull GenAiException e) {
                     Logger.printInfo(() -> "Gemini Nano download failed", e);
                     MAIN_HANDLER.post(() -> {
                         downloadInProgress = false;
@@ -375,14 +453,14 @@ final class AssistantModel {
                 try {
                     text = extractResponseText(future.get());
                 } catch (Throwable ex) {
-                    Logger.printException(() -> "generateContent failure", ex);
+                    logGenerationFailure(ex);
                     listener.onError();
                     return;
                 }
                 listener.onReply(text);
             }, mainExecutor(context));
         } catch (Throwable ex) {
-            Logger.printException(() -> "generateContent failure", ex);
+            logGenerationFailure(ex);
             listener.onError();
         }
     }
@@ -449,7 +527,7 @@ final class AssistantModel {
                 + details + "\n"
                 + "Request: " + userQuery + "\n"
                 + "Some requests need two settings used together (one turns a feature on, another arranges or tunes it). List every setting that is part of the answer.\n"
-                + "Only pick a setting whose 'does' text does what the request asks. A different property of the same thing does not count.\n"
+                + "Only pick a setting whose 'does' or 'details' text does what the request asks. A different property of the same thing does not count.\n"
                 + (hasBuiltIns
                         ? "Settings whose key starts with " + BuiltInSetting.KEY_PREFIX
                                 + " are in " + appName + "'s own settings; for those, say what to pick there.\n"
@@ -466,32 +544,44 @@ final class AssistantModel {
             return "";
         }
         List<Candidate> candidates = response.getCandidates();
-        if (candidates == null || candidates.isEmpty()) {
+        if (candidates.isEmpty()) {
             return "";
         }
         Candidate first = candidates.get(0);
         if (first == null) {
             return "";
         }
-        String text = first.getText();
-        return text != null ? text : "";
+        return first.getText();
     }
 
-    static boolean isOffTopicReply(String replyText) {
-        if (replyText == null) {
-            return false;
-        }
-        String firstLine = null;
-        for (String rawLine : replyText.split("\\r?\\n")) {
-            String trimmed = rawLine.trim();
-            if (!trimmed.isEmpty()) {
-                firstLine = trimmed;
-                break;
+    /**
+     * @return The first line that has text, or an empty string if there is none.
+     */
+    private static String getFirstLine(@Nullable String text) {
+        if (text != null) {
+            for (String line : text.split("\\r?\\n")) {
+                String trimmed = line.trim();
+                if (!trimmed.isEmpty()) {
+                    return trimmed;
+                }
             }
         }
-        if (firstLine == null) {
-            return false;
+        return "";
+    }
+
+    /**
+     * @return If the reply is empty or only says that nothing fits.
+     */
+    private static boolean isNoneReply(@Nullable String replyText) {
+        if (replyText == null) {
+            return true;
         }
+        String answer = replyText.trim().replaceAll("[\\p{Punct}\\s]+$", "");
+        return answer.isEmpty() || "none".equalsIgnoreCase(answer);
+    }
+
+    static boolean isOffTopicReply(@Nullable String replyText) {
+        String firstLine = getFirstLine(replyText);
         int pipe = firstLine.indexOf('|');
         String markerPart = pipe >= 0 ? firstLine.substring(0, pipe) : firstLine;
         String cleanedMarker = markerPart
@@ -511,22 +601,8 @@ final class AssistantModel {
         }
     }
 
-    static String parseQuipReply(String raw, boolean rejectRepeats) {
-        if (raw == null) {
-            return "";
-        }
-        String firstLine = "";
-        for (String line : raw.split("\\r?\\n")) {
-            String trimmed = line.trim();
-            if (!trimmed.isEmpty()) {
-                firstLine = trimmed;
-                break;
-            }
-        }
-        if (firstLine.isEmpty()) {
-            return "";
-        }
-        String stripped = firstLine
+    static String parseQuipReply(@Nullable String raw, boolean rejectRepeats) {
+        String stripped = getFirstLine(raw)
                 .replaceFirst("(?i)^Request:.*?->\\s*", "")
                 .replaceFirst("(?i)^Line:\\s*", "")
                 .replaceFirst("^.*?(?:->|→)\\s*", "")
@@ -593,18 +669,13 @@ final class AssistantModel {
         return titles;
     }
 
-    static List<String> parsePageIds(Map<String, String> pageTitles, String replyText) {
-        if (replyText == null) {
-            return Collections.emptyList();
-        }
-        String trimmed = replyText.trim();
-        String normalizedNone = trimmed.replaceAll("[\\p{Punct}\\s]+$", "");
-        if (trimmed.isEmpty() || "none".equalsIgnoreCase(normalizedNone)) {
+    static List<String> parsePageIds(Map<String, String> pageTitles, @Nullable String replyText) {
+        if (isNoneReply(replyText)) {
             return Collections.emptyList();
         }
         List<String> ids = new ArrayList<>();
         Set<String> seen = new HashSet<>();
-        for (String rawLine : trimmed.split("\\r?\\n")) {
+        for (String rawLine : replyText.split("\\r?\\n")) {
             String line = rawLine.trim();
             if (line.isEmpty()) {
                 continue;
@@ -628,21 +699,15 @@ final class AssistantModel {
             List<BuiltInSetting> builtIns,
             Set<String> validKeys,
             String query,
-            String replyText) {
-        if (replyText == null) {
-            return ModelReply.EMPTY;
-        }
-        String trimmed = replyText.trim();
-        String normalizedNone = trimmed.replaceAll("[\\p{Punct}\\s]+$", "");
-        if (trimmed.isEmpty() || "none".equalsIgnoreCase(normalizedNone)) {
+            @Nullable String replyText) {
+        if (isNoneReply(replyText)) {
             return ModelReply.EMPTY;
         }
         Set<String> seen = new HashSet<>();
         List<MatchResult> exactMatches = new ArrayList<>();
         List<MatchResult> partialMatches = new ArrayList<>();
         List<BuiltInMatch> builtInMatches = new ArrayList<>();
-        String[] lines = trimmed.split("\\r?\\n");
-        for (String rawLine : lines) {
+        for (String rawLine : replyText.split("\\r?\\n")) {
             String line = rawLine.trim();
             if (line.isEmpty()) {
                 continue;

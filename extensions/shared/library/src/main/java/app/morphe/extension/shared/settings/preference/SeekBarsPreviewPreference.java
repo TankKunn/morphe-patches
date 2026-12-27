@@ -10,26 +10,29 @@ package app.morphe.extension.shared.settings.preference;
 import static app.morphe.extension.shared.StringRef.str;
 
 import android.content.Context;
-import android.content.res.ColorStateList;
+import android.graphics.Canvas;
+import android.graphics.Color;
+import android.graphics.Paint;
+import android.graphics.RectF;
 import android.preference.Preference;
 import android.util.AttributeSet;
 import android.util.TypedValue;
 import android.view.View;
 import android.widget.LinearLayout;
-import android.widget.RadioButton;
-import android.widget.RadioGroup;
-import android.widget.ScrollView;
 import android.widget.SeekBar;
 import android.widget.TextView;
 
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
 
+import app.morphe.extension.shared.Utils;
 import app.morphe.extension.shared.settings.IntegerSetting;
 import app.morphe.extension.shared.settings.preference.SeekBarPreference.SeekBarConfig;
-import app.morphe.extension.shared.theme.ThemeUtils;
+import app.morphe.extension.shared.ui.ChoiceGroup;
 import app.morphe.extension.shared.ui.CustomDialog;
 import app.morphe.extension.shared.ui.Dim;
+import app.morphe.extension.shared.ui.SliderMoved;
 
 /**
  * A dialog with a slider for each of several settings, below a preview that follows the sliders.
@@ -49,7 +52,6 @@ public abstract class SeekBarsPreviewPreference extends Preference {
     protected abstract IntegerSetting[] getSettings();
 
     protected record Profile(CharSequence label, IntegerSetting[] settings) {
-        public Profile {}
     }
 
     protected List<Profile> getProfiles() {
@@ -83,6 +85,29 @@ public abstract class SeekBarsPreviewPreference extends Preference {
         updatePreview(preview, values);
     }
 
+    /**
+     * Draws the screen behind a preview of glass, with content so the translucency of the glass shows.
+     *
+     * @param contentBottom Bottom of the content, as a fraction of the height.
+     */
+    protected static void drawPreviewScreen(Canvas canvas, Paint paint, RectF rect,
+                                            float width, float height, float contentBottom) {
+        final boolean dark = Utils.isDarkModeEnabled();
+        final float corner = Dim.dp12;
+
+        rect.set(0, 0, width, height);
+        paint.setStyle(Paint.Style.FILL);
+        paint.setColor(dark ? Color.rgb(24, 24, 24) : Color.rgb(236, 236, 236));
+        canvas.drawRoundRect(rect, corner, corner, paint);
+
+        paint.setColor(dark ? Color.rgb(70, 90, 130) : Color.rgb(150, 180, 230));
+        rect.set(width * 0.06f, height * 0.12f, width * 0.55f, height * contentBottom);
+        canvas.drawRoundRect(rect, corner, corner, paint);
+        paint.setColor(dark ? Color.rgb(130, 70, 70) : Color.rgb(240, 170, 160));
+        rect.set(width * 0.6f, height * 0.12f, width * 0.94f, height * contentBottom);
+        canvas.drawRoundRect(rect, corner, corner, paint);
+    }
+
     /** Called for each changed setting when the dialog is confirmed. */
     protected void onSettingSaved(IntegerSetting setting) {}
 
@@ -99,32 +124,24 @@ public abstract class SeekBarsPreviewPreference extends Preference {
     protected void onClick() {
         Context context = getContext();
 
-        TypedValue accent = new TypedValue();
-        context.getTheme().resolveAttribute(android.R.attr.colorAccent, accent, true);
-        final int accentColor = accent.data;
+        final int accentColor = SeekBarPreference.getAccentColor(context);
 
-        final List<Profile> profiles = getProfiles();
-        final IntegerSetting[] settings = profiles.get(0).settings();
-        final String[] titleKeys = getTitleKeys();
-        final int[][] pending = new int[profiles.size()][settings.length];
+        List<Profile> profiles = getProfiles();
+        IntegerSetting[] settings = profiles.get(0).settings();
+        String[] titleKeys = getTitleKeys();
+        int[][] pending = new int[profiles.size()][settings.length];
         for (int profile = 0; profile < profiles.size(); profile++) {
             for (int i = 0; i < settings.length; i++) {
                 pending[profile][i] = SeekBarPreference.clampToRange(profiles.get(profile).settings()[i]);
             }
         }
 
-        RadioGroup selector = new RadioGroup(context);
-        selector.setOrientation(LinearLayout.HORIZONTAL);
+        ChoiceGroup<Integer> selector = ChoiceGroup.chips(context);
         if (profiles.size() > 1) {
-            for (int i = 0; i < profiles.size(); i++) {
-                RadioButton option = new RadioButton(context);
-                option.setId(View.generateViewId());
-                option.setText(profiles.get(i).label());
-                option.setTextColor(ThemeUtils.getDialogTextColor());
-                option.setMinHeight(Dim.dp48);
-                selector.addView(option, new RadioGroup.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1));
-            }
-            selector.check(selector.getChildAt(initialProfile()).getId());
+            List<Integer> indexes = new ArrayList<>();
+            for (int i = 0; i < profiles.size(); i++) indexes.add(i);
+            selector.setOptions(indexes, i -> profiles.get(i).label());
+            selector.setChecked(initialProfile());
         }
         View preview = createPreview(context, pending[activeProfile(selector)]);
         Runnable update = () -> updatePreview(preview, pending[activeProfile(selector)], activeProfile(selector));
@@ -132,14 +149,19 @@ public abstract class SeekBarsPreviewPreference extends Preference {
         LinearLayout content = new LinearLayout(context);
         content.setOrientation(LinearLayout.VERTICAL);
         content.setPadding(0, Dim.dp8, 0, Dim.dp8);
-        if (profiles.size() > 1) content.addView(selector);
+        if (profiles.size() > 1) {
+            LinearLayout.LayoutParams selectorParams = new LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+            selectorParams.bottomMargin = Dim.dp8;
+            content.addView(selector.getView(), selectorParams);
+        }
         content.addView(preview, LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
 
         SeekBar[] seekBars = new SeekBar[settings.length];
         TextView[] valueLabels = new TextView[settings.length];
         for (int i = 0; i < settings.length; i++) {
             final int index = i;
-            SeekBarConfig config = SeekBarPreference.configFor(settings[i]);
+            SeekBarConfig config = Objects.requireNonNull(SeekBarPreference.configFor(settings[i]));
 
             TextView title = new TextView(context);
             title.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
@@ -155,25 +177,16 @@ public abstract class SeekBarsPreviewPreference extends Preference {
             titleRow.addView(title, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1));
             titleRow.addView(value, LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
 
-            SeekBar seekBar = new SeekBar(context);
+            SeekBar seekBar = SeekBarPreference.createSlider(
+                    context, config, pending[activeProfile(selector)][i]);
             seekBar.setId(View.generateViewId());
             title.setLabelFor(seekBar.getId());
             seekBar.setContentDescription(title.getText());
-            seekBar.setMax((Objects.requireNonNull(config).max() - config.min()) / config.step());
-            seekBar.setProgress(SeekBarPreference.valueToProgress(config, pending[activeProfile(selector)][i]));
-            seekBar.setProgressTintList(ColorStateList.valueOf(accentColor));
-            seekBar.setThumbTintList(ColorStateList.valueOf(accentColor));
-            seekBar.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
-                @Override
-                public void onProgressChanged(SeekBar bar, int progress, boolean fromUser) {
-                    if (!fromUser) return;
-                    pending[activeProfile(selector)][index] = SeekBarPreference.progressToValue(config, progress);
-                    value.setText(SeekBarPreference.formatLabel(pending[activeProfile(selector)][index], config));
-                    update.run();
-                }
-
-                @Override public void onStartTrackingTouch(SeekBar bar) {}
-                @Override public void onStopTrackingTouch(SeekBar bar) {}
+            seekBar.setOnSeekBarChangeListener((SliderMoved) (bar, progress, fromUser) -> {
+                if (!fromUser) return;
+                pending[activeProfile(selector)][index] = SeekBarPreference.progressToValue(config, progress);
+                value.setText(SeekBarPreference.formatLabel(pending[activeProfile(selector)][index], config));
+                update.run();
             });
             seekBars[i] = seekBar;
 
@@ -195,15 +208,12 @@ public abstract class SeekBarsPreviewPreference extends Preference {
             showControls.run();
             update.run();
         };
-        selector.setOnCheckedChangeListener((group, checkedId) -> showProfile.run());
+        selector.setOnPicked(profile -> showProfile.run());
         showProfile.run();
 
-        ScrollView scroll = new ScrollView(context);
-        scroll.addView(content);
         new CustomDialog.Builder(context)
                 .setTitle(getTitle() != null ? getTitle().toString() : "")
-                .addContent(scroll, new LinearLayout.LayoutParams(
-                        LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT, 1))
+                .addScrollableContent(content)
                 .setOkButton(() -> {
                     saveProfileControls();
                     for (int profile = 0; profile < profiles.size(); profile++) {
@@ -230,7 +240,8 @@ public abstract class SeekBarsPreviewPreference extends Preference {
                 .show();
     }
 
-    private static int activeProfile(RadioGroup selector) {
-        return Math.max(0, selector.indexOfChild(selector.findViewById(selector.getCheckedRadioButtonId())));
+    private static int activeProfile(ChoiceGroup<Integer> selector) {
+        Integer profile = selector.getChecked();
+        return profile == null ? 0 : profile;
     }
 }

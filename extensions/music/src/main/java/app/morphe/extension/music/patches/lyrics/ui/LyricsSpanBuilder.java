@@ -17,7 +17,6 @@ import android.text.style.ForegroundColorSpan;
 import android.text.style.LineHeightSpan;
 import android.text.style.RelativeSizeSpan;
 
-import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 
 import java.util.ArrayList;
@@ -34,7 +33,7 @@ import app.morphe.extension.shared.Utils;
 import app.morphe.extension.shared.ui.Dim;
 
 public final class LyricsSpanBuilder {
-    static final float TRANSLATION_RELATIVE_SIZE = 0.7f;
+    public static final float TRANSLATION_RELATIVE_SIZE = 0.7f;
     static final float MAIN_LINE_SPACING = 1.22f;
 
     /**
@@ -181,11 +180,6 @@ public final class LyricsSpanBuilder {
         return LyricsWordTimingCalc.computeWordTimings(lines, index, splitWordlessLine);
     }
 
-    static int usableHit(String text, int textLength, int offset, String token,
-                         boolean wordTrailingSpace) {
-        return LyricsWordTimingCalc.usableHit(text, textLength, offset, token, wordTrailingSpace);
-    }
-
     /**
      * Builds the displayed text for a line, adding the translation and reading (when shown) in a
      * smaller, dimmer style and coloring each word sung or unsung for the karaoke highlight.
@@ -195,15 +189,6 @@ public final class LyricsSpanBuilder {
      * and repaint. Mutating an existing Spannable in place was not reliably redrawn by
      * this TextView, which left the highlight invisible.
      */
-    static BuildResult buildLineText(LyricsLine line, List<WordTiming> timings, int index,
-                                     boolean perWordRomaji, List<LyricsLine> romanizedLines,
-                                     List<String> translatedLines,
-                                     OnlyModeState.Mode onlyMode, Paint basePaint,
-                                     boolean isRightAligned, boolean embeddedReading) {
-        return buildLineText(line, timings, index, perWordRomaji, romanizedLines,
-                translatedLines, onlyMode, basePaint, isRightAligned, embeddedReading, 0);
-    }
-
     static BuildResult buildLineText(LyricsLine line, List<WordTiming> timings, int index,
                                      boolean perWordRomaji, List<LyricsLine> romanizedLines,
                                      List<String> translatedLines,
@@ -313,7 +298,7 @@ public final class LyricsSpanBuilder {
         final boolean swap = Settings.LYRICS_SWAP_TRANS_ROMA.get();
         // The reading is drawn over each word when syllable romanization is active, so a
         // separate ruby line would repeat it. Only the line-level ruby goes here.
-        final String rubyText = showSyllableRomanization ? null : LyricsReadingCalc.wholeLineRuby(line);
+        String rubyText = showSyllableRomanization ? null : LyricsReadingCalc.wholeLineRuby(line);
         StringBuilder builder = new StringBuilder();
         int romaStart = -1;
         int romaEnd = -1;
@@ -349,7 +334,7 @@ public final class LyricsSpanBuilder {
             transEnd = builder.length();
         }
 
-        final List<WordTiming> activeTimings = showSyllableRomanization ? syllableRomanTimings : timings;
+        List<WordTiming> activeTimings = showSyllableRomanization ? syllableRomanTimings : timings;
         final boolean hasActiveWordTimings = line.hasWordTimings()
                 || (activeTimings != null && !activeTimings.isEmpty()
                 && !LyricsReadingCalc.isEntirelyAveraged(activeTimings));
@@ -396,11 +381,34 @@ public final class LyricsSpanBuilder {
                     @Nullable List<WordTiming> wordSpans, boolean wordsOnSmall) {
     }
 
+    /** Two lanes from {@link #dualLineFor}, split without losing per-line fallbacks. */
+    public record DualTracks(String main, @Nullable String secondary) {
+    }
+
+    /** Same per-line dual-mode content as {@link #dualLineFor}, returned as separate lanes. */
+    public static DualTracks dualTracksFor(LyricsLine line, int index, @Nullable String translation,
+                                           String original, @Nullable List<LyricsLine> romanizedLines,
+                                           boolean swap) {
+        DualLine dual = dualLineFor(line, null, index, translation, original, romanizedLines, swap);
+        if (dual.smallStart() < 0) {
+            return new DualTracks(dual.text(), null);
+        }
+        String main = dual.text().substring(0, dual.smallStart() - 1);
+        String secondary = dual.text().substring(dual.smallStart(), dual.smallEnd());
+        return new DualTracks(main, secondary);
+    }
+
     /** Both only-flags standing, so the original goes and the two swap-aware sides take over. */
-    @NonNull
     static DualLine dualLineFor(LyricsLine line, @Nullable List<WordTiming> lineTimings, int index,
                                 @Nullable String translation, String original,
                                 @Nullable List<LyricsLine> romanizedLines) {
+        return dualLineFor(line, lineTimings, index, translation, original, romanizedLines,
+                Settings.LYRICS_SWAP_TRANS_ROMA.get());
+    }
+
+    private static DualLine dualLineFor(LyricsLine line, @Nullable List<WordTiming> lineTimings, int index,
+                                        @Nullable String translation, String original,
+                                        @Nullable List<LyricsLine> romanizedLines, boolean swap) {
         LyricsReadingCalc.Romanized roma = LyricsReadingCalc.romanizedWithTimings(
                 line, index, romanizedLines, lineTimings);
         String romanization = roma.text();
@@ -409,7 +417,6 @@ public final class LyricsSpanBuilder {
         // The main slot is what the reading would have held, so a line whose reading never arrived keeps
         // the original rather than a hole, and the translation, spoken as a whole and lighting nothing,
         // steps down to the small run instead of taking a line it could never light.
-        final boolean swap = Settings.LYRICS_SWAP_TRANS_ROMA.get();
         String small;
         if (translation != null && romanization != null) {
             mainIsRoma = !swap;
@@ -442,7 +449,7 @@ public final class LyricsSpanBuilder {
                 shiftSpans(words, wordsOnSmall ? smallStart : 0), wordsOnSmall);
     }
 
-    private static List<WordTiming> shiftSpans(@Nullable List<WordTiming> spans, int by) {
+    static List<WordTiming> shiftSpans(@Nullable List<WordTiming> spans, int by) {
         if (spans == null || spans.isEmpty() || by == 0) {
             return spans;
         }
@@ -466,20 +473,26 @@ public final class LyricsSpanBuilder {
         if (raw == null) {
             return null;
         }
-        if (LyricsTextUtils.isSecondaryLine(line)) {
-            raw = LyricsBracketSplitter.stripAllBrackets(raw);
+        final boolean secondary = LyricsTextUtils.isSecondaryLine(line);
+        String translation = raw.trim();
+        String original = line.text().trim();
+        if (secondary) {
+            translation = LyricsBracketSplitter.stripAllBrackets(translation).trim();
+            original = LyricsBracketSplitter.stripAllBrackets(original).trim();
             // The lead's translation carried down onto its background vocal would only repeat it.
             if (index > 0) {
                 String prevRaw = translatedLines.get(index - 1);
-                if (prevRaw != null && prevRaw.trim().equalsIgnoreCase(raw.trim())) {
+                if (prevRaw != null && prevRaw.trim().equalsIgnoreCase(translation)) {
                     return null;
                 }
             }
         }
-        String trimmed = raw.trim();
-        String origTrimmed = LyricsTextUtils.displayLineText(line).trim();
-        return !trimmed.isEmpty() && !trimmed.equalsIgnoreCase(origTrimmed)
-                ? trimmed : null;
+        if (translation.isEmpty() || translation.equalsIgnoreCase(original)) {
+            return null;
+        }
+        return secondary && Settings.LYRICS_PRESERVE_BACKGROUND_BRACKETS.get()
+                ? LyricsBracketSplitter.withBracketsOf(line.text(), translation)
+                : translation;
     }
 
     @Nullable

@@ -132,6 +132,32 @@ internal object CommandEventDataDecoratorFingerprint : Fingerprint(
 )
 
 /**
+ * Lays out an element of a list on the main thread, such as the elements a list shows first.
+ * The decorator of the command event data is in a holder, which lets go of the decorator
+ * when the view of the element is recycled.
+ */
+internal object ElementPresenterDecoratorFingerprint : Fingerprint(
+    accessFlags = listOf(AccessFlags.PRIVATE, AccessFlags.FINAL),
+    returnType = "L",
+    filters = listOf(
+        string("sectionListController"),
+        methodCall(
+            opcode = Opcode.INVOKE_STATIC,
+            definingClass = { CommandEventDataDecoratorFingerprint.originalClassDef.type },
+            parameters = listOf("Ljava/lang/Object;", "L", "Ljava/util/Map;"),
+            returnType = "L"
+        ),
+        methodCall(
+            opcode = Opcode.INVOKE_DIRECT,
+            name = "<init>",
+            parameters = listOf("L"),
+            returnType = "V",
+            location = MatchAfterWithin(1)
+        )
+    )
+)
+
+/**
  * Gets the decorators of the command event data of the conversion context.
  * They are in the elements config if there is one, otherwise in the field.
  */
@@ -267,11 +293,11 @@ internal object ReorderedListSectionFingerprint : Fingerprint(
     filters = listOf(
         // The lists of the section, copied to know if the order changed.
         fieldAccess(opcode = Opcode.IGET_OBJECT, type = "Ljava/util/List;"),
+        // Newer app versions first check if the order is already right, before the copy.
         methodCall(
             definingClass = "Ljava/util/ArrayList;",
             name = "<init>",
-            parameters = listOf("Ljava/util/Collection;"),
-            location = MatchAfterWithin(3)
+            parameters = listOf("Ljava/util/Collection;")
         ),
         methodCall(definingClass = "Ljava/util/List;", name = "indexOf"),
         methodCall(definingClass = "Ljava/util/Collections;", name = "swap", location = MatchAfterWithin(3)),

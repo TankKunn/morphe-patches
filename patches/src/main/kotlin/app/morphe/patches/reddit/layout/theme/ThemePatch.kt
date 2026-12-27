@@ -25,6 +25,7 @@ import app.morphe.patches.reddit.misc.settings.settingsPatch
 import app.morphe.patches.reddit.misc.version.is_2026_37_0_or_greater
 import app.morphe.patches.reddit.misc.version.is_2026_40_0_or_greater
 import app.morphe.patches.reddit.misc.version.is_2026_44_0_or_greater
+import app.morphe.patches.reddit.misc.version.is_2026_50_0_or_greater
 import app.morphe.patches.reddit.misc.version.versionCheckPatch
 import app.morphe.patches.reddit.shared.Constants.COMPATIBILITY_REDDIT
 import app.morphe.util.findInstructionIndicesReversedOrThrow
@@ -48,7 +49,7 @@ val themePatch = patch(
 
     execute {
         if (!is_2026_37_0_or_greater) {
-            return@execute Logger.getLogger(this::class.java.name).warning(
+            return@execute Logger.getLogger(this::class.java.name).info(
                 "'Theme' requires Reddit 2026.37.0+"
             )
         }
@@ -62,7 +63,7 @@ val themePatch = patch(
             val register = method.getInstruction<OneRegisterInstruction>(index).registerA
             method.addInstruction(
                 index + 1,
-                "invoke-static/range { v$register .. v$register }, $EXTENSION_CLASS->$descriptor"
+                "invoke-static { v$register }, $EXTENSION_CLASS->$descriptor"
             )
         }
 
@@ -75,7 +76,7 @@ val themePatch = patch(
             method.addInstructions(
                 index + 1,
                 """
-                    invoke-static/range { v$register .. v$register }, $EXTENSION_CLASS->$methodName(I)I
+                    invoke-static { v$register }, $EXTENSION_CLASS->$methodName(I)I
                     move-result v$register
                 """
             )
@@ -95,43 +96,52 @@ val themePatch = patch(
 
         // region Compose palettes.
 
-        // Colors 1, 2, 5, 11, 14 and 16 are the background, canvas, strong container,
+        // 2026.50.0+ has 2 classes of each palette. The light theme uses the class with state,
+        // and the dark theme uses the immutable class.
+
+        // Colors 1, 2, 3, 5, 11, 14 and 16 are the background, canvas, container, strong container,
         // hovered, strong and weak backgrounds. The canvas is replaced first,
         // while the original background still tells which palette it is.
-        NeutralPaletteConstructorFingerprint.method.addInstructions(
-            0,
-            """
-                invoke-static/range { p1 .. p4 }, $EXTENSION_CLASS->getCanvasColor(JJ)J
-                move-result-wide p3
-                invoke-static/range { p1 .. p2 }, $EXTENSION_CLASS->getBackgroundColor(J)J
-                move-result-wide p1
-                invoke-static/range { p9 .. p10 }, $EXTENSION_CLASS->getStrongContainerBackgroundColor(J)J
-                move-result-wide p9
-                invoke-static/range { p21 .. p22 }, $EXTENSION_CLASS->getHoveredBackgroundColor(J)J
-                move-result-wide p21
-                invoke-static/range { p27 .. p28 }, $EXTENSION_CLASS->getStrongBackgroundColor(J)J
-                move-result-wide p27
-                invoke-static/range { p31 .. p32 }, $EXTENSION_CLASS->getWeakBackgroundColor(J)J
-                move-result-wide p31
-            """
-        )
+        NeutralPaletteToStringFingerprint.matchAll(1..2).forEach { match ->
+            NeutralPaletteConstructorFingerprint(match.originalClassDef.type).method.addInstructions(
+                0,
+                """
+                    invoke-static { p1, p2, p3, p4 }, $EXTENSION_CLASS->getCanvasColor(JJ)J
+                    move-result-wide p3
+                    invoke-static { p1, p2 }, $EXTENSION_CLASS->getBackgroundColor(J)J
+                    move-result-wide p1
+                    invoke-static { p5, p6 }, $EXTENSION_CLASS->getContainerBackgroundColor(J)J
+                    move-result-wide p5
+                    invoke-static { p9, p10 }, $EXTENSION_CLASS->getStrongContainerBackgroundColor(J)J
+                    move-result-wide p9
+                    invoke-static { p21, p22 }, $EXTENSION_CLASS->getContainerBackgroundColor(J)J
+                    move-result-wide p21
+                    invoke-static { p27, p28 }, $EXTENSION_CLASS->getStrongBackgroundColor(J)J
+                    move-result-wide p27
+                    invoke-static { p31, p32 }, $EXTENSION_CLASS->getWeakBackgroundColor(J)J
+                    move-result-wide p31
+                """
+            )
+        }
 
-        SecondaryPaletteConstructorFingerprint.method.addInstructions(
-            0,
-            """
-                invoke-static/range { p1 .. p2 }, $EXTENSION_CLASS->getSecondaryBackgroundColor(J)J
-                move-result-wide p1
-                invoke-static/range { p3 .. p4 }, $EXTENSION_CLASS->getSecondaryBackgroundColor(J)J
-                move-result-wide p3
-                invoke-static/range { p5 .. p6 }, $EXTENSION_CLASS->getSecondaryBackgroundColor(J)J
-                move-result-wide p5
-            """
-        )
+        SecondaryPaletteToStringFingerprint.matchAll(1..2).forEach { match ->
+            SecondaryPaletteConstructorFingerprint(match.originalClassDef.type).method.addInstructions(
+                0,
+                """
+                    invoke-static { p1, p2 }, $EXTENSION_CLASS->getSecondaryBackgroundColor(J)J
+                    move-result-wide p1
+                    invoke-static { p3, p4 }, $EXTENSION_CLASS->getSecondaryBackgroundColor(J)J
+                    move-result-wide p3
+                    invoke-static { p5, p6 }, $EXTENSION_CLASS->getSecondaryBackgroundColor(J)J
+                    move-result-wide p5
+                """
+            )
+        }
 
         ProfileHeaderColorsConstructorFingerprint.method.addInstructions(
             0,
             """
-                invoke-static/range { p15 .. p16 }, $EXTENSION_CLASS->getProfileBannerBackgroundColor(J)J
+                invoke-static { p15, p16 }, $EXTENSION_CLASS->getProfileBannerBackgroundColor(J)J
                 move-result-wide p15
             """
         )
@@ -143,13 +153,60 @@ val themePatch = patch(
 
         // The gilded color of highlighted Mod Tools rows is used for golden backgrounds elsewhere,
         // so only this use gets the color of the sort bars.
-        ModToolHighlightBackgroundFingerprint.replaceColorResult(4, "getHoveredBackgroundColor")
+        ModToolHighlightBackgroundFingerprint.replaceColorResult(4, "getContainerBackgroundColor")
 
         // endregion
 
         // region XML layouts.
 
-        CommunityDrawerOnCreateViewFingerprint.hookResult(1, "setLegacyBackground(Landroid/view/View;)V")
+        fun hookLegacyScreen(screen: String, methodName: String) {
+            LegacyScreenOnCreateViewFingerprint(screen).hookResult(1, "$methodName(Landroid/view/View;)V")
+        }
+
+        hookLegacyScreen("Lcom/reddit/screens/drawer/community/CommunityDrawerScreen;", "setLegacyBackground")
+        hookLegacyScreen(
+            "Lcom/reddit/screens/drawer/community/recentlyvisited/RecentlyVisitedScreen;", "setLegacyBackground"
+        )
+        hookLegacyScreen(
+            "Lcom/reddit/screen/customfeed/communitylist/CustomFeedCommunityListScreen;", "setLegacyBackground"
+        )
+        hookLegacyScreen("Lcom/reddit/screen/customfeed/host/MyCustomFeedsHostScreen;", "setLegacyCanvasScreen")
+        hookLegacyScreen("Lcom/reddit/screen/customfeed/mine/MyCustomFeedsScreen;", "setLegacyCanvasScreen")
+        hookLegacyScreen("Lcom/reddit/notification/impl/inbox/ComposeMessageScreen;", "setLegacyCanvasScreen")
+        hookLegacyScreen("Lcom/reddit/presentation/edit/EditScreen;", "setEditBackground")
+        hookLegacyScreen(
+            "Lcom/reddit/modtools/scheduledposts/screen/ScheduledPostListingScreen;", "setScheduledPostsBackground"
+        )
+        hookLegacyScreen("Lcom/reddit/screens/followerlist/FollowerListScreen;", "setFollowerListBackground")
+
+        CommunityInfoOnCreateViewFingerprint.hookResult(0, "setCommunityInfoBackground(Landroid/view/View;)V")
+        AlertDialogOnCreateFingerprint.hookResult(2, "setAlertDialogBackground(Landroid/view/View;)V")
+        // Negative button first, so the index of the neutral button stays valid.
+        AlertDialogButtonsFingerprint.hookResult(
+            6,
+            "setAlertDialogButtonBackground(Landroid/graphics/drawable/Drawable;)V"
+        )
+        AlertDialogButtonsFingerprint.hookResult(
+            3,
+            "setAlertDialogButtonBackground(Landroid/graphics/drawable/Drawable;)V"
+        )
+
+        // The community and user rows share a constructor. Hook the later inflation first.
+        listOf(
+            "item_follower",
+            "listitem_scheduled_post",
+            "custom_feed_item",
+            "custom_feed_community_list_header",
+            "custom_feed_user_list_item",
+            "custom_feed_community_list_item"
+        ).map { LegacyListItemInflateFingerprint(it) }
+            .sortedByDescending { it.instructionMatches[2].index }
+            .forEach { it.hookResult(2, "setLegacyBackground(Landroid/view/View;)V") }
+
+        LegacyListItemInflateFingerprint("custom_feed_item_create_new")
+            .hookResult(2, "setCreateCustomFeedBackground(Landroid/view/View;)V")
+
+        CustomFeedListDecorationConstructorFingerprint.replaceIntResult(3, "getLegacyBackgroundColor")
 
         ProfileAboutInflateFingerprint.hookResult(2, "setProfileAboutBackground(Landroid/view/View;)V")
 
@@ -161,7 +218,7 @@ val themePatch = patch(
                     val register = getInstruction<OneRegisterInstruction>(resultIndex).registerA
                     addInstruction(
                         resultIndex + 1,
-                        "invoke-static/range { v$register .. v$register }, " +
+                        "invoke-static { v$register }, " +
                                 "$EXTENSION_CLASS->setLegacyBackground(Landroid/view/View;)V"
                     )
                 }
@@ -177,7 +234,7 @@ val themePatch = patch(
 
         SheetBackgroundFingerprint.method.addInstruction(
             0,
-            "invoke-static/range { p1 .. p1 }, " +
+            "invoke-static { p1 }, " +
                     "$EXTENSION_CLASS->setSheetBackground(Landroid/graphics/drawable/Drawable;)V"
         )
 
@@ -190,7 +247,7 @@ val themePatch = patch(
             val contextRegister = setThemeMatch.instruction.registersUsed[0]
             it.method.addInstruction(
                 setThemeMatch.index + 1,
-                "invoke-static/range { v$contextRegister .. v$contextRegister }, " +
+                "invoke-static { v$contextRegister }, " +
                         "$EXTENSION_CLASS->setLegacyThemeColors(Landroid/content/Context;)V"
             )
         }
@@ -217,13 +274,20 @@ val themePatch = patch(
                 }
             }
 
-            BrandColorGetterFingerprint.matchAll().forEach { match ->
-                match.method.hookReturnWide(match.instructionMatches.last().index, "brandColor")
+            BrandColorsToStringFingerprint.matchAll(1..2).forEach { paletteMatch ->
+                BrandColorGetterFingerprint(paletteMatch.originalClassDef.type).matchAll().forEach { match ->
+                    match.method.hookReturnWide(match.instructionMatches.last().index, "brandColor")
+                }
             }
 
             PrimaryColorsToStringFingerprint.instructionMatches.first().getMethodCalled().apply {
                 findInstructionIndicesReversedOrThrow(Opcode.RETURN_WIDE).forEach { index ->
                     hookReturnWide(index, "primaryColor")
+                }
+            }
+            if (is_2026_50_0_or_greater) {
+                ImmutablePrimaryColorGetterFingerprint.let {
+                    it.method.hookReturnWide(it.instructionMatches.last().index, "primaryColor")
                 }
             }
 
@@ -272,7 +336,7 @@ val themePatch = patch(
                     """
                         invoke-static/range { v$tintRegister .. v${tintRegister + 1} }, $EXTENSION_CLASS->getMenuIconTint(J)J
                         move-result-wide v$tintRegister
-                        invoke-static/range { v$defaultsRegister .. v$defaultsRegister }, $EXTENSION_CLASS->getMenuIconDefaults(I)I
+                        invoke-static { v$defaultsRegister }, $EXTENSION_CLASS->getMenuIconDefaults(I)I
                         move-result v$defaultsRegister
                     """
                 )

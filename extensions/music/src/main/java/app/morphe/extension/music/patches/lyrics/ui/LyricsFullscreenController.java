@@ -20,14 +20,12 @@ import android.graphics.PixelFormat;
 import android.graphics.Typeface;
 import android.graphics.drawable.ColorDrawable;
 import android.graphics.drawable.Drawable;
-import android.media.AudioManager;
 import android.os.Build;
 import android.os.SystemClock;
 import android.text.TextUtils;
 import android.util.TypedValue;
 import android.view.DisplayCutout;
 import android.view.Gravity;
-import android.view.KeyEvent;
 import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewGroup;
@@ -52,6 +50,7 @@ import app.morphe.extension.music.patches.lyrics.derive.CoverStyleConfig;
 import app.morphe.extension.music.settings.Settings;
 import app.morphe.extension.shared.Logger;
 import app.morphe.extension.shared.Utils;
+import app.morphe.extension.shared.patches.MediaSessionPatch;
 import app.morphe.extension.shared.ui.Dim;
 
 @SuppressWarnings("deprecation")
@@ -100,8 +99,8 @@ final class LyricsFullscreenController {
     private final AnimatedArtworkPatch.ArtworkFileListener artworkFileListener =
             this::onArtworkFileChanged;
     private final View.OnTouchListener coverTouchListener = (v, event) -> {
-        if (onCoverTouch(v, event) && !v.performClick()) {
-            dispatchMediaKey(v.getContext(), KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE);
+        if (onCoverTouch(event) && !v.performClick()) {
+            MediaSessionPatch.togglePlayPause();
         }
         return true;
     };
@@ -250,7 +249,7 @@ final class LyricsFullscreenController {
     void onLyricsChanged() {
         if (!isFullscreen) return;
         updateArtwork();
-        applyFullscreenBackground();
+        panel.applyBackground();
         if (splitActive && coverEnabled()) {
             refreshTrackInfo();
             File file = AnimatedArtworkPatch.currentArtworkFile();
@@ -274,13 +273,17 @@ final class LyricsFullscreenController {
         }
         if (manager.getCurrentArtworkBitmap() != shownArtwork) {
             updateArtwork();
-            applyFullscreenBackground();
+            panel.applyBackground();
         }
     }
 
     private void toggle() {
         if (isFullscreen) exit();
         else enter();
+    }
+
+    void openFullscreen() {
+        if (!isFullscreen) enter();
     }
 
     private void enter() {
@@ -302,13 +305,15 @@ final class LyricsFullscreenController {
         // Removing the panel from its old parent clears its keep-screen-on flag.
         LyricsPanelInstaller.updateKeepScreenOnAfterReparent(panel);
         isFullscreen = true;
+        panel.updateBackCallback();
         applyTextColorOverride();
+        panel.applyTextSize();
         panel.applyLyricColors();
         applyCoverInfoColors();
         applyButtonLook();
         hideToolbar();
         setSystemBarsHidden(true);
-        applyFullscreenBackground();
+        panel.applyBackground();
         applyLayout();
         panel.recenterOnCurrentLineAfterLayout();
     }
@@ -339,6 +344,7 @@ final class LyricsFullscreenController {
     }
 
     private void restorePanelAfterFullscreen() {
+        panel.updateBackCallback();
         panel.setBackground(originalPanelBackground);
         originalPanelBackground = null;
         entityPanelBackground = null;
@@ -347,6 +353,7 @@ final class LyricsFullscreenController {
         setSystemBarsHidden(false);
         panel.applyBackground();
         panel.applyTextColorForCurrentState();
+        panel.applyTextSize();
         applyCoverInfoColors();
         applyButtonLook();
     }
@@ -372,28 +379,15 @@ final class LyricsFullscreenController {
         return null;
     }
 
-    void applyFullscreenBackground() {
-        if (!isFullscreen) {
-            return;
-        }
-        panel.setDynamicBackgroundFullscreen(true);
-        Bitmap artwork = LyricsManager.getInstance().getCurrentArtworkBitmap();
-        Bitmap photo = LyricsBackgroundStyle.getCachedSurfacePhoto(panel.getContext(), true);
-        boolean showBlurMesh = LyricsBackgroundStyle.usesSurfaceBlurMeshFallback(true, artwork, photo);
-        if (showBlurMesh) {
-            // Fullscreen reparents the panel to the content view, losing the app panel that
-            // carried the entity color. Reuse the color captured on entry, not the Morphe
-            // theme color, which is black by default and was the reason this stayed black.
-            panel.setBackground(entityPanelBackground != null
-                    ? entityPanelBackground
-                    : LyricsBackgroundStyle.createThemeBackground());
-            panel.setDynamicBackgroundVisibility(
-                    LyricsBackgroundStyle.shouldShowSurfaceDynamicBlur(true, artwork, photo)
-                            ? View.VISIBLE : View.GONE);
-        } else {
-            panel.setBackground(LyricsBackgroundStyle.createSurfaceBackground(true, artwork, photo));
-            panel.setDynamicBackgroundVisibility(View.GONE);
-        }
+    /**
+     * @return The background below the dynamic one. Fullscreen reparents the panel to the content
+     * view, losing the app panel that carried the entity color, so this is the color captured on
+     * entry, and not the color of the theme, which is black by default.
+     */
+    Drawable dynamicBackgroundBase() {
+        return entityPanelBackground != null
+                ? entityPanelBackground
+                : LyricsBackgroundStyle.createThemeBackground();
     }
 
     /** Landscape cover labels follow the same text color as the lyrics. */
@@ -416,7 +410,15 @@ final class LyricsFullscreenController {
     }
 
     void applyTextColorOverride() {
-        LyricsColors.applyFullscreenOverride(LyricsBackgroundStyle.resolveSurfaceTextColor(true));
+        LyricsColors.applyFullscreenOverride(LyricsBackgroundStyle.keepsAppTextColor(true)
+                ? null : LyricsBackgroundStyle.resolveSurfaceTextColor(true));
+    }
+
+    /** Re-tints the fullscreen button with the current lyric color. Called from the panel's
+     * applyChromeColors so the button stays in sync across track and style changes in both
+     * panel and fullscreen states. */
+    void retintButton() {
+        panel.retintButton(button);
     }
 
     void applyChromeColors() {
@@ -424,7 +426,7 @@ final class LyricsFullscreenController {
         if (splitActive && coverEnabled()) {
             applyCoverStyle();
         }
-        // The fullscreen button belongs to this controller, so applyLyricColors cannot reach it.
+        // Icon switches between enter/exit; color is kept in sync by the panel's retint pass.
         applyButtonLook();
     }
 
@@ -616,7 +618,7 @@ final class LyricsFullscreenController {
     /**
      * Handles cover touch gestures and returns {@code true} if the gesture was a tap.
      */
-    private boolean onCoverTouch(View v, MotionEvent event) {
+    private boolean onCoverTouch(MotionEvent event) {
         panel.requestDisallowInterceptTouchEvent(true);
         switch (event.getActionMasked()) {
             case MotionEvent.ACTION_DOWN:
@@ -633,8 +635,8 @@ final class LyricsFullscreenController {
                     return true;
                 }
                 if (Math.abs(dx) > Dim.dp(40) && Math.abs(dx) > Math.abs(dy) * 1.4f) {
-                    dispatchMediaKey(v.getContext(),
-                            dx < 0 ? KeyEvent.KEYCODE_MEDIA_NEXT : KeyEvent.KEYCODE_MEDIA_PREVIOUS);
+                    if (dx < 0) MediaSessionPatch.skipToNext();
+                    else MediaSessionPatch.skipToPrevious();
                 } else if (Math.abs(dy) > Dim.dp(40) && Math.abs(dy) > Math.abs(dx) * 1.4f) {
                     toggleTrackInfo();
                 } else return Math.abs(dx) < Dim.dp(12) && Math.abs(dy) < Dim.dp(12)
@@ -643,19 +645,6 @@ final class LyricsFullscreenController {
             }
             default:
                 return false;
-        }
-    }
-
-    private static void dispatchMediaKey(Context context, int keyCode) {
-        if (!(context.getSystemService(Context.AUDIO_SERVICE) instanceof AudioManager audio)) {
-            return;
-        }
-        try {
-            long now = SystemClock.uptimeMillis();
-            audio.dispatchMediaKeyEvent(new KeyEvent(now, now, KeyEvent.ACTION_DOWN, keyCode, 0));
-            audio.dispatchMediaKeyEvent(new KeyEvent(now, now, KeyEvent.ACTION_UP, keyCode, 0));
-        } catch (Exception ex) {
-            Logger.printException(() -> "Could not dispatch cover playback key", ex);
         }
     }
 
@@ -737,7 +726,8 @@ final class LyricsFullscreenController {
             splitRoot = root;
             this.lyricsPane = lyricsPane;
             applyLyricsCutoutInset(panel.getRootWindowInsets());
-            panel.addView(root, 1, new FrameLayout.LayoutParams(
+            // Above the animated artwork and dynamic backgrounds of the panel.
+            panel.addView(root, 2, new FrameLayout.LayoutParams(
                     FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
             if (withCover) {
                 AnimatedArtworkPatch.addArtworkFileListener(artworkFileListener);
@@ -827,14 +817,6 @@ final class LyricsFullscreenController {
             ViewGroup.LayoutParams animParams = animatedArtworkView.getLayoutParams();
             if (animParams == null || animParams.width != size || animParams.height != size) {
                 animatedArtworkView.setLayoutParams(new FrameLayout.LayoutParams(size, size));
-            }
-        }
-        if (trackInfo != null) {
-            int infoWidth = (int) (paneWidth * 0.8f);
-            ViewGroup.LayoutParams infoParams = trackInfo.getLayoutParams();
-            if (infoParams != null && infoParams.width != infoWidth) {
-                infoParams.width = infoWidth;
-                trackInfo.setLayoutParams(infoParams);
             }
         }
         if (trackInfo != null) {
@@ -1058,7 +1040,7 @@ final class LyricsFullscreenController {
         @Override
         public boolean performClick() {
             super.performClick();
-            dispatchMediaKey(getContext(), KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE);
+            MediaSessionPatch.togglePlayPause();
             return true;
         }
     }

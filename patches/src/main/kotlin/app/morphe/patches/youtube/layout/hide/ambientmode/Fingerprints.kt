@@ -10,6 +10,8 @@ import app.morphe.patcher.fieldAccess
 import app.morphe.patcher.literal
 import app.morphe.patcher.methodCall
 import app.morphe.patcher.opcode
+import app.morphe.patcher.resource.ResourceType
+import app.morphe.patcher.resourceLiteral
 import app.morphe.patcher.string
 import com.android.tools.smali.dexlib2.AccessFlags
 import com.android.tools.smali.dexlib2.Opcode
@@ -17,6 +19,29 @@ import com.android.tools.smali.dexlib2.Opcode
 private const val GET_ACTION_METHOD_CALL = "Landroid/content/Intent;->getAction()Ljava/lang/String;"
 internal const val IS_POWER_SAVE_MODE_METHOD_CALL = "Landroid/os/PowerManager;->isPowerSaveMode()Z"
 private const val POWER_SAVE_MODE_CHANGED = "android.os.action.POWER_SAVE_MODE_CHANGED"
+
+/**
+ * 21.42+
+ */
+internal object CollapseBehaviorToStringFingerprint : Fingerprint(
+    name = "toString",
+    returnType = "Ljava/lang/String;",
+    filters = listOf(
+        string("CollapseBehavior{backgroundColor="),
+        string(", iconColor="),
+        string(", headerVerticalOffset=")
+    )
+)
+
+/**
+ * How the top bar changes while the header of the page is scrolled. The first parameters are
+ * the background color, the title color, the icon color and the vertical offset of the header.
+ */
+internal object CollapseBehaviorConstructorFingerprint : Fingerprint(
+    classFingerprint = CollapseBehaviorToStringFingerprint,
+    name = "<init>",
+    parameters = listOf("I", "I", "I", "I", "F", "F", "F", "F", "Z", "Ljava/lang/String;", "Z")
+)
 
 internal object AmbientModeFeatureFlagFingerprint : Fingerprint(
     filters = listOf(
@@ -184,7 +209,7 @@ internal object IntentActionBroadcastReceiverFingerprint : Fingerprint(
         methodCall(smali = GET_ACTION_METHOD_CALL),
         opcode(Opcode.INVOKE_DIRECT),
         // The power manager is read as an Optional. Another receiver of the same action has no Optional.
-        methodCall(definingClass = $$"Lj$/util/Optional;")
+        methodCall(definingClass = "Lj$/util/Optional;")
     )
 )
 
@@ -204,23 +229,8 @@ internal object IntentActionBroadcastReceiverAlternativeFingerprint : Fingerprin
         string(POWER_SAVE_MODE_CHANGED),
         opcode(Opcode.INVOKE_DIRECT),
         // The power manager is read as an Optional. Another receiver of the same action has no Optional.
-        methodCall(definingClass = $$"Lj$/util/Optional;")
+        methodCall(definingClass = "Lj$/util/Optional;")
     )
-)
-
-internal object IntentActionSyntheticFingerprint : Fingerprint(
-    accessFlags = listOf(AccessFlags.PUBLIC, AccessFlags.FINAL),
-    returnType = "V",
-    parameters = listOf("Ljava/lang/Object;"),
-    filters = listOf(
-        opcode(Opcode.CHECK_CAST),
-        opcode(Opcode.NEW_INSTANCE),
-        opcode(Opcode.INVOKE_DIRECT),
-        string(POWER_SAVE_MODE_CHANGED),
-    ),
-    custom = { _, classDef ->
-        AccessFlags.SYNTHETIC.isSet(classDef.accessFlags)
-    }
 )
 
 /**
@@ -324,5 +334,48 @@ internal object SetFullScreenBackgroundColorFingerprint : Fingerprint(
     parameters = listOf("Z", "I", "I", "I", "I"),
     filters = listOf(
         methodCall(name = "setBackgroundColor", location = MatchAfterLast())
+    )
+)
+
+/**
+ * Inflates the promo of a page with nothing to show, such as the subscriptions with no channel.
+ */
+internal object BackgroundPromoViewFingerprint : Fingerprint(
+    accessFlags = listOf(AccessFlags.PRIVATE, AccessFlags.STATIC),
+    returnType = "Landroid/view/View;",
+    filters = listOf(
+        resourceLiteral(ResourceType.LAYOUT, "background_promo_zero_state")
+    )
+)
+
+/**
+ * Binds the promo of [BackgroundPromoViewFingerprint] and fills its container with the
+ * background color of the promo.
+ */
+internal object BackgroundPromoBindFingerprint : Fingerprint(
+    classFingerprint = BackgroundPromoViewFingerprint,
+    returnType = "V",
+    filters = listOf(
+        methodCall(smali = "Landroid/view/ViewGroup;->removeAllViews()V"),
+        methodCall(smali = "Landroid/view/ViewGroup;->setBackgroundColor(I)V")
+    )
+)
+
+/**
+ * Called by the app for its copies of the surface of the player, except the one for Google Lens.
+ */
+internal object CopySurfaceFingerprint : Fingerprint(
+    returnType = "V",
+    parameters = listOf(
+        "Landroid/view/Surface;",
+        "Landroid/graphics/Bitmap;",
+        "Landroid/view/PixelCopy\$OnPixelCopyFinishedListener;",
+        "Landroid/os/Handler;"
+    ),
+    filters = listOf(
+        methodCall(
+            smali = "Landroid/view/PixelCopy;->request(Landroid/view/Surface;Landroid/graphics/Bitmap;" +
+                    "Landroid/view/PixelCopy\$OnPixelCopyFinishedListener;Landroid/os/Handler;)V"
+        )
     )
 )

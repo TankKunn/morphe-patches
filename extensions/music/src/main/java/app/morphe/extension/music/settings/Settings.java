@@ -2,6 +2,7 @@ package app.morphe.extension.music.settings;
 
 import static java.lang.Boolean.FALSE;
 import static java.lang.Boolean.TRUE;
+import static app.morphe.extension.shared.settings.Setting.ImportExport;
 import static app.morphe.extension.shared.settings.Setting.migrateOldSettingToNew;
 import static app.morphe.extension.shared.settings.Setting.parent;
 import static app.morphe.extension.shared.settings.Setting.parentNot;
@@ -12,18 +13,20 @@ import static app.morphe.extension.shared.sponsorblock.objects.CategoryBehaviour
 
 import android.os.Build;
 
-import java.util.List;
-
 import app.morphe.extension.music.patches.ChangeHeaderPatch.HeaderLogo;
+import app.morphe.extension.music.patches.ChangeMiniplayerColorPatch;
 import app.morphe.extension.music.patches.ChangeStartPagePatch.StartPage;
 import app.morphe.extension.music.patches.CrossfadePatch.CrossFadeDuration;
-import app.morphe.extension.music.patches.CrossfadePatch.CrossfadeAvailability;
 import app.morphe.extension.music.patches.CrossfadePatch.FadeCurve;
 import app.morphe.extension.music.patches.CrossfadePatch.PauseFadeDuration;
 import app.morphe.extension.music.patches.CrossfadePatch.SeekCrossfadeDuration;
+import app.morphe.extension.music.patches.MiniplayerTopProgressBarPatch.TopProgressBarAvailability;
 import app.morphe.extension.music.patches.PlaylistTrackTapPatch.TapAction;
+import app.morphe.extension.music.patches.SpectrogramColors;
+import app.morphe.extension.music.patches.SpectrogramQuality;
 import app.morphe.extension.music.patches.animatedartwork.AnimatedArtworkPatch.ArtworkSource;
-import app.morphe.extension.music.patches.discordrpc.DiscordRpcPatch.ActivityName;
+import app.morphe.extension.music.patches.casting.TrackChange;
+import app.morphe.extension.music.patches.lyrics.ExportLyricsProvider;
 import app.morphe.extension.music.patches.lyrics.derive.AiProtocol;
 import app.morphe.extension.music.patches.lyrics.derive.CoverStyleConfig;
 import app.morphe.extension.music.patches.lyrics.derive.LyricsAiEndpointConfig;
@@ -32,24 +35,30 @@ import app.morphe.extension.music.patches.lyrics.derive.OpenAIClient;
 import app.morphe.extension.music.patches.lyrics.derive.ProcessingProviders;
 import app.morphe.extension.music.patches.lyrics.derive.WordCloudStopwords;
 import app.morphe.extension.music.patches.lyrics.model.LyricsFilterDefaults;
+import app.morphe.extension.music.patches.lyrics.model.LyricsHiddenLines;
+import app.morphe.extension.music.patches.lyrics.model.LyricsScrollAnimation;
 import app.morphe.extension.music.patches.lyrics.model.MiniLyricsFormatter;
+import app.morphe.extension.music.patches.lyrics.ui.LyricsBackgroundStyle;
+import app.morphe.extension.music.patches.lyrics.ui.LyricsBackgroundStyle.StyleAvailability;
 import app.morphe.extension.music.patches.smartdownloads.SmartCleanupEngine.CleanupMode;
 import app.morphe.extension.music.patches.smartdownloads.SmartCleanupEngine.StorageMode;
 import app.morphe.extension.music.patches.smartdownloads.SmartDownloadsManager;
 import app.morphe.extension.music.patches.soundproof.domain.AiDetectionPolicy;
+import app.morphe.extension.music.patches.uploaddate.ShowUploadDatePatch.UploadDateFormat;
 import app.morphe.extension.music.sponsorblock.MusicSponsorBlockConfig;
 import app.morphe.extension.shared.Logger;
 import app.morphe.extension.shared.patches.DownloadMode;
+import app.morphe.extension.shared.patches.SettingsButtonMode;
 import app.morphe.extension.shared.settings.BooleanSetting;
 import app.morphe.extension.shared.settings.EnumSetting;
 import app.morphe.extension.shared.settings.FloatSetting;
 import app.morphe.extension.shared.settings.IntegerSetting;
-import app.morphe.extension.shared.settings.LongSetting;
-import app.morphe.extension.shared.settings.Setting;
 import app.morphe.extension.shared.settings.SharedYouTubeSettings;
 import app.morphe.extension.shared.settings.StringSetting;
+import app.morphe.extension.shared.settings.preference.ColorListPreference;
 import app.morphe.extension.shared.settings.preference.SeekBarPreference;
 import app.morphe.extension.shared.settings.preference.SeekBarPreference.SeekBarConfig;
+import app.morphe.extension.shared.sponsorblock.SegmentPlaybackController.SponsorBlockDuration;
 import app.morphe.extension.shared.spoof.ClientType;
 
 @SuppressWarnings("unused")
@@ -65,11 +74,16 @@ public class Settings extends SharedYouTubeSettings {
     public static final BooleanSetting HIDE_DOWNLOAD_BUTTON_IN_PODCAST = new BooleanSetting("morphe_music_hide_podcast_episode_download_button", FALSE, true);
     public static final BooleanSetting HIDE_EXPLORE_SHELF = new BooleanSetting("morphe_music_hide_explore_shelf", FALSE, true);
     public static final BooleanSetting HIDE_FILTER_BAR = new BooleanSetting("morphe_music_hide_filter_bar", FALSE, true);
+    public static final BooleanSetting HIDE_FLOATING_PLAY_BUTTON = new BooleanSetting("morphe_music_hide_floating_play_button", FALSE, true);
     public static final BooleanSetting HIDE_GRID_SHELVES = new BooleanSetting("morphe_music_hide_grid_shelves", FALSE, true);
     public static final BooleanSetting HIDE_HORIZONTAL_SHELVES = new BooleanSetting("morphe_music_hide_horizontal_shelves", FALSE, true);
+    public static final BooleanSetting HIDE_LIBRARY_EPISODES_FOR_LATER = new BooleanSetting("morphe_music_hide_library_episodes_for_later", FALSE, true);
+    public static final BooleanSetting HIDE_LIBRARY_LIKED_MUSIC = new BooleanSetting("morphe_music_hide_library_liked_music", FALSE, true);
+    public static final BooleanSetting HIDE_LIBRARY_ARTISTS = new BooleanSetting("morphe_music_hide_library_artists", FALSE, true);
     public static final BooleanSetting HIDE_LIST_SHELVES = new BooleanSetting("morphe_music_hide_list_shelves", FALSE, true);
     public static final BooleanSetting HIDE_NEW_BUTTON = new BooleanSetting("morphe_music_hide_new_button", FALSE, true);
     public static final BooleanSetting HIDE_NEW_FROM_SHELF = new BooleanSetting("morphe_music_hide_new_from_shelf", FALSE, true);
+    public static final BooleanSetting HIDE_NO_CONNECTION_BAR = new BooleanSetting("morphe_music_hide_no_connection_bar", FALSE, true);
     public static final BooleanSetting HIDE_PLAYLIST_SHELVES = new BooleanSetting("morphe_music_hide_playlist_shelves", FALSE, true);
     public static final BooleanSetting HIDE_SPEED_DIAL_SHELF = new BooleanSetting("morphe_music_hide_speed_dial_shelf", FALSE, true);
     public static final BooleanSetting HIDE_YOU_MAY_ALSO_LIKE_SECTION = new BooleanSetting("morphe_music_hide_you_may_also_like_section", FALSE, true);
@@ -77,7 +91,10 @@ public class Settings extends SharedYouTubeSettings {
 
     // General
     public static final BooleanSetting PAUSE_WHEN_MUTED = new BooleanSetting("morphe_music_pause_when_muted", FALSE, true);
-    public static final BooleanSetting SONOS_CAST = new BooleanSetting("morphe_music_sonos_cast", FALSE, true);
+    public static final BooleanSetting CASTING = new BooleanSetting("morphe_music_casting", FALSE, true);
+    public static final EnumSetting<TrackChange> CASTING_UPNP_TRACK_CHANGE = new EnumSetting<>("morphe_music_casting_upnp_track_change", TrackChange.QUEUE, parent(CASTING));
+    public static final EnumSetting<TrackChange> CASTING_CAST_TRACK_CHANGE = new EnumSetting<>("morphe_music_casting_cast_track_change", TrackChange.QUEUE, parent(CASTING));
+    public static final IntegerSetting CASTING_TRACK_START_CORRECTION = new IntegerSetting("morphe_music_casting_track_start_correction", 0, parent(CASTING));
 
     // General (Layout)
     public static final EnumSetting<StartPage> CHANGE_START_PAGE = new EnumSetting<>("morphe_change_start_page", StartPage.DEFAULT, true);
@@ -89,24 +106,32 @@ public class Settings extends SharedYouTubeSettings {
     public static final StringSetting CUSTOM_FILTER_STRINGS = new StringSetting("morphe_music_custom_filter_strings", "", true, parent(CUSTOM_FILTER));
 
     // Navigation bar
+    public static final BooleanSetting BACK_OPENS_HOME = new BooleanSetting("morphe_music_back_opens_home", FALSE, true);
     public static final BooleanSetting HIDE_NAVIGATION_BAR = new BooleanSetting("morphe_music_hide_navigation_bar", FALSE, true);
+    public static final StringSetting NAVIGATION_BUTTONS_ORDER = new StringSetting("morphe_music_navigation_buttons_order", "", true, parentNot(HIDE_NAVIGATION_BAR));
+    public static final StringSetting NAVIGATION_BUTTONS_DISCOVERED = new StringSetting("morphe_music_navigation_buttons_discovered", "", false, ImportExport.EXCLUDE);
     public static final BooleanSetting HIDE_NAVIGATION_BAR_HOME_BUTTON = new BooleanSetting("morphe_music_hide_navigation_bar_home_button", FALSE, true, parentNot(HIDE_NAVIGATION_BAR));
     public static final BooleanSetting HIDE_NAVIGATION_BAR_SAMPLES_BUTTON = new BooleanSetting("morphe_music_hide_navigation_bar_samples_button", FALSE, true, parentNot(HIDE_NAVIGATION_BAR));
     public static final BooleanSetting HIDE_NAVIGATION_BAR_EXPLORE_BUTTON = new BooleanSetting("morphe_music_hide_navigation_bar_explore_button", FALSE, true, parentNot(HIDE_NAVIGATION_BAR));
     public static final BooleanSetting HIDE_NAVIGATION_BAR_LIBRARY_BUTTON = new BooleanSetting("morphe_music_hide_navigation_bar_library_button", FALSE, true, parentNot(HIDE_NAVIGATION_BAR));
     public static final BooleanSetting HIDE_NAVIGATION_BAR_UPGRADE_BUTTON = new BooleanSetting("morphe_music_hide_navigation_bar_upgrade_button", TRUE, true, parentNot(HIDE_NAVIGATION_BAR));
-    public static final BooleanSetting SHOW_NAVIGATION_BAR_SETTINGS_BUTTON = new BooleanSetting("morphe_music_show_navigation_bar_settings_button", FALSE, true, parentNot(HIDE_NAVIGATION_BAR));
-    public static final BooleanSetting SHOW_NAVIGATION_BAR_SETTINGS_BUTTON_TYPE = new BooleanSetting("morphe_music_show_navigation_bar_settings_button_type", FALSE, true, parentsAll(parent(SHOW_NAVIGATION_BAR_SETTINGS_BUTTON), parentNot(HIDE_NAVIGATION_BAR)));
+    public static final BooleanSetting RESTORE_NAVIGATION_BAR_SAMPLES_TAB = new BooleanSetting("morphe_music_restore_navigation_bar_samples_tab", FALSE, true, parentsAll(parentNot(HIDE_NAVIGATION_BAR_SAMPLES_BUTTON), parentNot(HIDE_NAVIGATION_BAR)));
+    public static final BooleanSetting SHOW_NAVIGATION_BAR_SUBSCRIPTIONS_BUTTON = new BooleanSetting("morphe_music_show_navigation_bar_subscriptions_button", TRUE, true, parentNot(HIDE_NAVIGATION_BAR));
+    public static final StringSetting SUBSCRIPTIONS_SEEN_ENTRIES = new StringSetting("morphe_music_subscriptions_seen_entries", "", false, ImportExport.EXCLUDE);
+    public static final BooleanSetting SHOW_NAVIGATION_BAR_DOWNLOADS_BUTTON = new BooleanSetting("morphe_music_show_navigation_bar_downloads_button", FALSE, true, parentNot(HIDE_NAVIGATION_BAR));
+    public static final EnumSetting<SettingsButtonMode> NAVIGATION_BAR_SETTINGS_BUTTON = new EnumSetting<>("morphe_music_navigation_bar_settings_button", SettingsButtonMode.OFF, true, parentNot(HIDE_NAVIGATION_BAR));
     public static final BooleanSetting HIDE_NAVIGATION_BAR_LABEL = new BooleanSetting("morphe_music_hide_navigation_bar_labels", FALSE, true, parentNot(HIDE_NAVIGATION_BAR));
     public static final BooleanSetting NAVIGATION_BAR_GLASS = new BooleanSetting("morphe_music_navigation_bar_glass", FALSE, true, parentNot(HIDE_NAVIGATION_BAR));
     public static final IntegerSetting NAVIGATION_BAR_GLASS_OPACITY = new IntegerSetting("morphe_music_navigation_bar_glass_opacity", 20, false, parentsAll(parent(NAVIGATION_BAR_GLASS), parentNot(HIDE_NAVIGATION_BAR)));
     public static final IntegerSetting NAVIGATION_BAR_GLASS_BLUR = new IntegerSetting("morphe_music_navigation_bar_glass_blur", 20, false, parentsAll(parent(NAVIGATION_BAR_GLASS), parentNot(HIDE_NAVIGATION_BAR)));
-    public static final IntegerSetting NAVIGATION_BAR_GLASS_RIM = new IntegerSetting("morphe_music_navigation_bar_glass_rim", 50, false, parentsAll(parent(NAVIGATION_BAR_GLASS), parentNot(HIDE_NAVIGATION_BAR)));
+    public static final IntegerSetting NAVIGATION_BAR_GLASS_RIM = new IntegerSetting("morphe_music_navigation_bar_glass_rim", 30, false, parentsAll(parent(NAVIGATION_BAR_GLASS), parentNot(HIDE_NAVIGATION_BAR)));
     public static final BooleanSetting NAVIGATION_BAR_GLASS_LIGHT = new BooleanSetting("morphe_music_navigation_bar_glass_light", FALSE, false, parentsAll(parent(NAVIGATION_BAR_GLASS), parentNot(HIDE_NAVIGATION_BAR)));
     public static final BooleanSetting NAVIGATION_BAR_GLASS_ALBUM_TINT = new BooleanSetting("morphe_music_navigation_bar_glass_album_tint", FALSE, false, parentsAll(parent(NAVIGATION_BAR_GLASS), parentNot(HIDE_NAVIGATION_BAR)));
     public static final BooleanSetting NAVIGATION_BAR_GLASS_HIDE_INDICATOR = new BooleanSetting("morphe_music_navigation_bar_glass_hide_indicator", FALSE, false, parentsAll(parent(NAVIGATION_BAR_GLASS), parentNot(HIDE_NAVIGATION_BAR)));
     public static final IntegerSetting NAVIGATION_BAR_GLASS_HEIGHT = new IntegerSetting("morphe_music_navigation_bar_glass_height", 100, false, parentsAll(parent(NAVIGATION_BAR_GLASS), parentNot(HIDE_NAVIGATION_BAR)));
     public static final IntegerSetting NAVIGATION_BAR_GLASS_WIDTH = new IntegerSetting("morphe_music_navigation_bar_glass_width", 100, false, parentsAll(parent(NAVIGATION_BAR_GLASS), parentNot(HIDE_NAVIGATION_BAR)));
+    public static final BooleanSetting NAVIGATION_BAR_GLASS_FULL_WIDTH = new BooleanSetting("morphe_music_navigation_bar_glass_full_width", TRUE, false, parentsAll(parent(NAVIGATION_BAR_GLASS), parentNot(HIDE_NAVIGATION_BAR)));
+    public static final BooleanSetting NAVIGATION_BAR_GLASS_ROUND = new BooleanSetting("morphe_music_navigation_bar_glass_round", FALSE, false, parentsAll(parent(NAVIGATION_BAR_GLASS), parentNot(HIDE_NAVIGATION_BAR)));
     public static final IntegerSetting NAVIGATION_BAR_GLASS_BUTTON_SPACING = new IntegerSetting("morphe_music_navigation_bar_glass_button_spacing", 48, false, parentsAll(parent(NAVIGATION_BAR_GLASS), parentNot(HIDE_NAVIGATION_BAR)));
 
     // Toolbar
@@ -118,29 +143,29 @@ public class Settings extends SharedYouTubeSettings {
     public static final BooleanSetting HIDE_SEARCH_BUTTON = new BooleanSetting("morphe_music_hide_search_button", FALSE, true);
     public static final BooleanSetting HIDE_SOUND_SEARCH_BUTTON = new BooleanSetting("morphe_music_hide_sound_search_button", FALSE, true);
     public static final BooleanSetting HIDE_VOICE_SEARCH_BUTTON = new BooleanSetting("morphe_music_hide_voice_search_button", FALSE, true);
-    public static final BooleanSetting SHOW_TOOLBAR_SETTINGS_BUTTON = new BooleanSetting("morphe_music_show_toolbar_settings_button", FALSE, true);
-    public static final BooleanSetting SHOW_TOOLBAR_SETTINGS_BUTTON_TYPE = new BooleanSetting("morphe_music_show_toolbar_settings_button_type", FALSE, true, parent(SHOW_TOOLBAR_SETTINGS_BUTTON));
+    public static final EnumSetting<SettingsButtonMode> TOOLBAR_SETTINGS_BUTTON = new EnumSetting<>("morphe_music_toolbar_settings_button", SettingsButtonMode.OFF, true);
 
     // Playlist tags
     public static final BooleanSetting PLAYLIST_TAGS = new BooleanSetting("morphe_music_playlist_tags", FALSE, true);
-    public static final StringSetting PLAYLIST_TAGS_DATA = new StringSetting("morphe_music_playlist_tags_data", "", false, true);
-    public static final StringSetting PLAYLIST_TAGS_KNOWN_PLAYLISTS = new StringSetting("morphe_music_playlist_tags_known_playlists", "", false, false);
+    public static final StringSetting PLAYLIST_TAGS_DATA = new StringSetting("morphe_music_playlist_tags_data", "");
+    public static final StringSetting PLAYLIST_TAGS_KNOWN_PLAYLISTS = new StringSetting("morphe_music_playlist_tags_known_playlists", "", false, ImportExport.EXCLUDE);
 
     // Settings menu filter
     public static final StringSetting SETTINGS_MENU_FILTER_STRINGS = new StringSetting("morphe_music_settings_menu_filter_strings", "", true);
-    public static final StringSetting SETTINGS_MENU_FILTER_DISCOVERED = new StringSetting("morphe_music_settings_menu_filter_discovered", "", true, false);
+    public static final StringSetting SETTINGS_MENU_FILTER_DISCOVERED = new StringSetting("morphe_music_settings_menu_filter_discovered", "", true, ImportExport.EXCLUDE);
 
     // Lyrics
     public static final BooleanSetting LYRICS_ENABLED = new BooleanSetting("morphe_music_lyrics_enabled", TRUE, false);
+    public static final BooleanSetting LYRICS_AUTO_FETCH_DOWNLOADS = new BooleanSetting("morphe_music_lyrics_auto_fetch_downloads", FALSE, false, parent(LYRICS_ENABLED));
     public static final BooleanSetting LYRICS_KEEP_SCREEN_ON = new BooleanSetting("morphe_music_lyrics_keep_screen_on", FALSE, false, parent(LYRICS_ENABLED));
     public static final String DEFAULT_LYRICS_ORDER =
             "YTMusic,-Captions,Apple,LRCLIB,QQ,NetEase,KuGou,-Luna,-Kuwo,-SpicyLyrics,-PetitLyrics,-bLyrics,-LyricsPlus,-LrcRed,-Unison,-SimpMusic,-AMLL,-LunaBeat,-Lyricify,-Musixmatch,-Spotify,-Deezer,-Genius,";
     public static final StringSetting LYRICS_SOURCE = new StringSetting("morphe_music_lyrics_source", DEFAULT_LYRICS_ORDER, false, parent(LYRICS_ENABLED));
-    public static final StringSetting APPLE_MUSIC_TOKEN = new StringSetting("morphe_music_apple_music_token", "", false, parent(LYRICS_ENABLED));
-    public static final StringSetting SPICY_LYRICS_KEY = new StringSetting("morphe_music_spicylyrics_key", "", false, parent(LYRICS_ENABLED));
-    public static final StringSetting SPOTIFY_TOKEN = new StringSetting("morphe_music_spotify_token", "", false, parent(LYRICS_ENABLED));
-    public static final StringSetting DEEZER_ARL = new StringSetting("morphe_music_deezer_arl", "", false, parent(LYRICS_ENABLED));
-    public static final StringSetting MUSIXMATCH_TOKEN = new StringSetting("morphe_music_musixmatch_token", "", false, parent(LYRICS_ENABLED));
+    public static final StringSetting APPLE_MUSIC_TOKEN = new StringSetting("morphe_music_apple_music_token", "", ImportExport.INCLUDE_SENSITIVE, parent(LYRICS_ENABLED));
+    public static final StringSetting SPICY_LYRICS_KEY = new StringSetting("morphe_music_spicylyrics_key", "", ImportExport.INCLUDE_SENSITIVE, parent(LYRICS_ENABLED));
+    public static final StringSetting SPOTIFY_TOKEN = new StringSetting("morphe_music_spotify_token", "", ImportExport.INCLUDE_SENSITIVE, parent(LYRICS_ENABLED));
+    public static final StringSetting DEEZER_ARL = new StringSetting("morphe_music_deezer_arl", "", ImportExport.INCLUDE_SENSITIVE, parent(LYRICS_ENABLED));
+    public static final StringSetting MUSIXMATCH_TOKEN = new StringSetting("morphe_music_musixmatch_token", "", ImportExport.INCLUDE_SENSITIVE, parent(LYRICS_ENABLED));
     // Hidden; blank keeps the official endpoint.
     public static final StringSetting LRCLIB_ENDPOINT = new StringSetting("morphe_music_lyrics_lrclib_endpoint", "", false, parent(LYRICS_ENABLED));
     public static final StringSetting BLYRICS_ENDPOINT = new StringSetting("morphe_music_lyrics_blyrics_endpoint", "", false, parent(LYRICS_ENABLED));
@@ -153,6 +178,11 @@ public class Settings extends SharedYouTubeSettings {
     public static final BooleanSetting LYRICS_TRANSLATE_ONLY = new BooleanSetting("morphe_music_lyrics_translate_only", FALSE, false, parent(LYRICS_ENABLED));
     public static final BooleanSetting LYRICS_TAP_TO_SEEK = new BooleanSetting("morphe_music_lyrics_tap_to_seek", TRUE, false, parent(LYRICS_ENABLED));
     public static final BooleanSetting LYRICS_SHOW_COPY_BUTTON = new BooleanSetting("morphe_music_lyrics_show_copy_button", TRUE, false, parent(LYRICS_ENABLED));
+    public static final BooleanSetting LYRICS_SAVE_TTML = new BooleanSetting("morphe_music_lyrics_save_ttml", TRUE, false, parentsAll(parent(LYRICS_ENABLED), parent(LYRICS_SHOW_COPY_BUTTON)));
+    public static final BooleanSetting LYRICS_SAVE_LRC = new BooleanSetting("morphe_music_lyrics_save_lrc", FALSE, false, parentsAll(parent(LYRICS_ENABLED), parent(LYRICS_SHOW_COPY_BUTTON)));
+    public static final BooleanSetting LYRICS_SAVE_ALL_FORMATS = new BooleanSetting(
+            "morphe_music_lyrics_save_all_formats", FALSE, false, ImportExport.EXCLUDE, null,
+            parent(LYRICS_ENABLED));
     public static final BooleanSetting LYRICS_LONG_PRESS_SHARE_MODE = new BooleanSetting("morphe_music_lyrics_long_press_share_mode", TRUE, false, parentsAll(parent(LYRICS_ENABLED), parent(LYRICS_TAP_TO_SEEK)));
     public static final BooleanSetting LYRICS_SHOW_CURRENT_BUTTON = new BooleanSetting("morphe_music_lyrics_show_current_button", TRUE, false, parent(LYRICS_ENABLED));
     public static final BooleanSetting LYRICS_SHOW_FULLSCREEN_BUTTON = new BooleanSetting("morphe_music_lyrics_show_fullscreen_button", TRUE, false, parent(LYRICS_ENABLED));
@@ -203,20 +233,20 @@ public class Settings extends SharedYouTubeSettings {
     public static final StringSetting LYRICS_RUBY_LANGUAGE = new StringSetting("morphe_music_lyrics_ruby_language", "DEFAULT", false, parentsAll(parent(LYRICS_ENABLED), parent(LYRICS_SHOW_ROMANIZE_BUTTON)));
     public static final StringSetting LYRICS_AI_RUBY_PROMPT = new StringSetting("morphe_music_lyrics_ai_ruby_prompt", OpenAIClient.RUBY_PROMPT, false, parentsAll(parent(LYRICS_ENABLED), parent(LYRICS_SHOW_ROMANIZE_BUTTON)));
 
-    public static final StringSetting LYRICS_DEEPL_API_KEY = new StringSetting("morphe_music_lyrics_deepl_api_key", "", false, parent(LYRICS_ENABLED));
+    public static final StringSetting LYRICS_DEEPL_API_KEY = new StringSetting("morphe_music_lyrics_deepl_api_key", "", ImportExport.INCLUDE_SENSITIVE, parent(LYRICS_ENABLED));
     public static final BooleanSetting LYRICS_SHOW_REFRESH_BUTTON = new BooleanSetting("morphe_music_lyrics_show_refresh_button", TRUE, false, parent(LYRICS_ENABLED));
     public static final BooleanSetting LYRICS_USE_AI_SECTION = new BooleanSetting("morphe_music_lyrics_use_ai_section", FALSE, false, parentsAll(parent(LYRICS_ENABLED), parent(LYRICS_SHOW_SECTION)));
-    public static final StringSetting LYRICS_AI_BASE_URL = new StringSetting("morphe_music_lyrics_ai_base_url", "https://api.openai.com/v1/chat/completions", false, parent(LYRICS_ENABLED));
+    public static final StringSetting LYRICS_AI_BASE_URL = new StringSetting("morphe_music_lyrics_ai_base_url", "https://openrouter.ai/api/v1", false, parent(LYRICS_ENABLED));
     /** Wire protocol inside the stable {@code openai_compatible} provider slot. */
     public static final StringSetting LYRICS_AI_PROTOCOL = new StringSetting("morphe_music_lyrics_ai_protocol", AiProtocol.OPENAI_COMPATIBLE.persistedId, false, parent(LYRICS_ENABLED));
-    public static final StringSetting LYRICS_AI_API_TOKEN = new StringSetting("morphe_music_lyrics_ai_api_token", "", false, parent(LYRICS_ENABLED));
-    public static final StringSetting LYRICS_AI_MODEL = new StringSetting("morphe_music_lyrics_ai_model", "gpt-4o-mini", false, parent(LYRICS_ENABLED));
+    public static final StringSetting LYRICS_AI_API_TOKEN = new StringSetting("morphe_music_lyrics_ai_api_token", "", ImportExport.INCLUDE_SENSITIVE, parent(LYRICS_ENABLED));
+    public static final StringSetting LYRICS_AI_MODEL = new StringSetting("morphe_music_lyrics_ai_model", "openai/gpt-4o-mini", false, parent(LYRICS_ENABLED));
     public static final StringSetting LYRICS_AI_REASONING_EFFORT = new StringSetting("morphe_music_lyrics_ai_reasoning_effort", "", false, parent(LYRICS_ENABLED));
     public static final StringSetting LYRICS_AI_EXTRA_BODY = new StringSetting("morphe_music_lyrics_ai_extra_body", "", false, parent(LYRICS_ENABLED));
     /** A JSON object laid over the headers of every AI request; an empty value removes one. */
-    public static final StringSetting LYRICS_AI_EXTRA_HEADERS = new StringSetting("morphe_music_lyrics_ai_extra_headers", "", false, parent(LYRICS_ENABLED));
+    public static final StringSetting LYRICS_AI_EXTRA_HEADERS = new StringSetting("morphe_music_lyrics_ai_extra_headers", "", ImportExport.INCLUDE_SENSITIVE, parent(LYRICS_ENABLED));
     /** Per-feature endpoint slots; a saved slot overrides the shared endpoint settings. */
-    public static final StringSetting LYRICS_AI_ENDPOINT_SLOTS = new StringSetting("morphe_music_lyrics_ai_endpoint_slots", LyricsAiEndpointConfig.DEFAULT_SLOTS_JSON, false, parent(LYRICS_ENABLED));
+    public static final StringSetting LYRICS_AI_ENDPOINT_SLOTS = new StringSetting("morphe_music_lyrics_ai_endpoint_slots", LyricsAiEndpointConfig.DEFAULT_SLOTS_JSON, ImportExport.INCLUDE_SENSITIVE, parent(LYRICS_ENABLED));
     public static final StringSetting LYRICS_AI_TRANSLATION_PROMPT = new StringSetting("morphe_music_lyrics_ai_prompt", OpenAIClient.DEFAULT_PROMPT, false, parentsAll(parent(LYRICS_ENABLED), parent(LYRICS_SHOW_TRANSLATE_BUTTON)));
     public static final StringSetting LYRICS_AI_ROMANIZATION_PROMPT = new StringSetting("morphe_music_lyrics_ai_romanization_prompt", OpenAIClient.DEFAULT_PROMPT, false, parentsAll(parent(LYRICS_ENABLED), parent(LYRICS_SHOW_ROMANIZE_BUTTON)));
     public static final StringSetting LYRICS_AI_SECTION_PROMPT = new StringSetting("morphe_music_lyrics_ai_section_prompt", OpenAIClient.SECTION_PROMPT, false, parent(LYRICS_ENABLED));
@@ -226,7 +256,7 @@ public class Settings extends SharedYouTubeSettings {
     public static final StringSetting LYRICS_AI_STORY_PROMPT = new StringSetting("morphe_music_lyrics_ai_story_prompt", OpenAIClient.STORY_PROMPT, false, parent(LYRICS_ENABLED));
     /** Prompt used by the share-card word-cloud mode to extract keyword elements. */
     public static final StringSetting LYRICS_AI_KEYWORD_PROMPT = new StringSetting("morphe_music_lyrics_ai_keyword_prompt", OpenAIClient.KEYWORD_PROMPT, false, parent(LYRICS_ENABLED));
-    public static final StringSetting LYRICS_TRANSCRIBE_KEY = new StringSetting("morphe_music_lyrics_transcribe_key", "", false, parent(LYRICS_ENABLED));
+    public static final StringSetting LYRICS_TRANSCRIBE_KEY = new StringSetting("morphe_music_lyrics_transcribe_key", "", ImportExport.INCLUDE_SENSITIVE, parent(LYRICS_ENABLED));
     public static final BooleanSetting LYRICS_QUICKLRC_ENABLED = new BooleanSetting("morphe_music_lyrics_quicklrc_enabled", FALSE, false, parent(LYRICS_ENABLED));
     public static final BooleanSetting LYRICS_HIDE_INFO = new BooleanSetting("morphe_music_lyrics_hide_info", FALSE, false, parent(LYRICS_ENABLED));
     public static final BooleanSetting LYRICS_SWAP_TRANS_ROMA = new BooleanSetting("morphe_music_lyrics_swap_trans_roma", FALSE, false, parentsAll(parent(LYRICS_ENABLED), parentsAny(LYRICS_SHOW_TRANSLATE_BUTTON, LYRICS_SHOW_ROMANIZE_BUTTON)));
@@ -244,6 +274,13 @@ public class Settings extends SharedYouTubeSettings {
     }
     public static final BooleanSetting LYRICS_ROMANIZE = new BooleanSetting("morphe_music_lyrics_romanize", FALSE, false, parent(LYRICS_ENABLED));
     public static final BooleanSetting LYRICS_ROMANIZE_ONLY = new BooleanSetting("morphe_music_lyrics_romanize_only", FALSE, false, parent(LYRICS_ENABLED));
+    /**
+     * Hidden compatibility switch. When on, a translate-only or romanize-only request that has
+     * nothing to convert clears its saved flag again, as it did before the skipped-side fix.
+     */
+    public static final BooleanSetting LYRICS_LEGACY_ONLY_FALLBACK = new BooleanSetting(
+            "morphe_music_lyrics_legacy_only_fallback", FALSE, false, ImportExport.EXCLUDE, null,
+            parent(LYRICS_ENABLED));
     public static final BooleanSetting LYRICS_WORD_SYNC = new BooleanSetting("morphe_music_lyrics_word_sync", TRUE, false, parent(LYRICS_ENABLED));
     /** Word-by-word transition style. */
     public static final String WORD_ANIM_SMOOTH = "smooth";
@@ -282,16 +319,15 @@ public class Settings extends SharedYouTubeSettings {
     }
 
     public static WordHighlightMode wordHighlightMode() {
-        final String mode = wordAnimationMode();
-        if (WORD_ANIM_SMOOTH.equals(mode)) return WordHighlightMode.SMOOTH;
-        if (WORD_ANIM_CHARACTER.equals(mode)) return WordHighlightMode.CHARACTER;
-        if (WORD_ANIM_KARAOKE.equals(mode)) return WordHighlightMode.KARAOKE;
-        return WordHighlightMode.SHARP;
+        String mode = wordAnimationMode();
+        return switch (mode) {
+            case WORD_ANIM_SMOOTH -> WordHighlightMode.SMOOTH;
+            case WORD_ANIM_CHARACTER -> WordHighlightMode.CHARACTER;
+            case WORD_ANIM_KARAOKE -> WordHighlightMode.KARAOKE;
+            default -> WordHighlightMode.SHARP;
+        };
     }
-    /** Uses spring physics and staggered FLIP cascading for scrolling lyric lines. */
-    public static final BooleanSetting LYRICS_SPRING_SCROLL = new BooleanSetting("morphe_music_lyrics_spring_scroll", TRUE, false, parent(LYRICS_ENABLED));
-    /** Slower scrolling animation and keeps inactive lines full size. */
-    public static final BooleanSetting LYRICS_RELAX_SCROLL = new BooleanSetting("morphe_music_lyrics_relax_scroll", FALSE, false, parentsAll(parent(LYRICS_ENABLED), parent(LYRICS_SPRING_SCROLL)));
+    public static final EnumSetting<LyricsScrollAnimation> LYRICS_SCROLL_ANIMATION = new EnumSetting<>("morphe_music_lyrics_scroll_animation", LyricsScrollAnimation.SPRING, false, parent(LYRICS_ENABLED));
     /** Shows animated three-dot instrumental gap indicators between lyric lines. */
     public static final BooleanSetting LYRICS_GAP_DOTS = new BooleanSetting("morphe_music_lyrics_gap_dots", TRUE, false, parent(LYRICS_ENABLED));
     /** Progressively dims inactive lines for a focused spotlight effect. */
@@ -299,29 +335,19 @@ public class Settings extends SharedYouTubeSettings {
     /** Blurs inactive lyric lines progressively by distance on Android 12 and later. */
     public static final BooleanSetting LYRICS_BLUR_INACTIVE = new BooleanSetting("morphe_music_lyrics_blur_inactive", FALSE, false, parentsAll(parent(LYRICS_ENABLED), () -> Build.VERSION.SDK_INT >= Build.VERSION_CODES.S));
     /** Shrinks every line that is not the one being sung. Disabled when Relaxed scrolling is active. */
-    public static final BooleanSetting LYRICS_LINE_SCALE = new BooleanSetting("morphe_music_lyrics_line_scale", TRUE, false, new Setting.Availability() {
-        @Override
-        public boolean isAvailable() {
-            return LYRICS_ENABLED.get() && !(LYRICS_SPRING_SCROLL.get() && LYRICS_RELAX_SCROLL.get());
-        }
-
-        @Override
-        public List<Setting<?>> getParentSettings() {
-            return List.of(LYRICS_ENABLED, LYRICS_SPRING_SCROLL, LYRICS_RELAX_SCROLL);
-        }
-    });
-    public static final BooleanSetting LYRICS_HIDE_PLAYED = new BooleanSetting("morphe_music_lyrics_hide_played", FALSE, false, parent(LYRICS_ENABLED));
+    public static final BooleanSetting LYRICS_LINE_SCALE = new BooleanSetting("morphe_music_lyrics_line_scale", TRUE, false, parentsAll(parent(LYRICS_ENABLED), parentNot(LYRICS_SCROLL_ANIMATION, LyricsScrollAnimation.RELAXED)));
+    public static final EnumSetting<LyricsHiddenLines> LYRICS_HIDDEN_LINES = new EnumSetting<>("morphe_music_lyrics_hidden_lines", LyricsHiddenLines.NONE, false, parent(LYRICS_ENABLED));
     /** Master switch for separating background vocals and harmony from the lead line. */
     public static final BooleanSetting LYRICS_SPLIT_BACKGROUND = new BooleanSetting("morphe_music_lyrics_split_background", TRUE, false, parent(LYRICS_ENABLED));
-    public static final BooleanSetting LYRICS_HIDE_UNPLAYED = new BooleanSetting("morphe_music_lyrics_hide_unplayed", FALSE, false, parent(LYRICS_ENABLED));
-    public static final BooleanSetting LYRICS_DYNAMIC_BACKGROUND = new BooleanSetting("morphe_music_lyrics_dynamic_background", TRUE, false, parent(LYRICS_ENABLED));
-    public static final BooleanSetting LYRICS_DYNAMIC_BACKGROUND_ANIMATED = new BooleanSetting("morphe_music_lyrics_dynamic_background_animated", TRUE, false, parentsAll(parent(LYRICS_DYNAMIC_BACKGROUND), parent(LYRICS_ENABLED)));
+    public static final BooleanSetting LYRICS_PRESERVE_BACKGROUND_BRACKETS = new BooleanSetting("morphe_music_lyrics_preserve_background_brackets", FALSE, false, parent(LYRICS_ENABLED));
     public static final IntegerSetting LYRICS_TEXT_SIZE = new IntegerSetting("morphe_music_lyrics_text_size", 28, false, parent(LYRICS_ENABLED));
     public static final IntegerSetting LYRICS_OFFSET_MS = new IntegerSetting("morphe_music_lyrics_offset_ms", 0, false, parent(LYRICS_ENABLED));
     public static final BooleanSetting LYRICS_SB_MATCHING = new BooleanSetting("morphe_music_lyrics_sb_matching", TRUE, false, parent(LYRICS_ENABLED));
     public static final BooleanSetting LYRICS_MEDIASESSION = new BooleanSetting("morphe_music_lyrics_mediasession", FALSE, false, parent(LYRICS_ENABLED));
+    public static final BooleanSetting LYRICS_LYRICINFO_LOCKSCREEN = new BooleanSetting("morphe_music_lyrics_lyricinfo_lockscreen", FALSE, false, parent(LYRICS_ENABLED));
     public static final BooleanSetting LYRICS_MINIPLAYER = new BooleanSetting("morphe_music_lyrics_miniplayer", FALSE, false, parent(LYRICS_ENABLED));
     public static final BooleanSetting LYRICS_PLAYER_LIVE = new BooleanSetting("morphe_music_lyrics_player_live", FALSE, false, parent(LYRICS_ENABLED));
+    public static final BooleanSetting LYRICS_PLAYER_LIVE_HIDE_ARTIST = new BooleanSetting("morphe_music_lyrics_player_live_hide_artist", FALSE, false, parentsAll(parent(LYRICS_ENABLED), parent(LYRICS_PLAYER_LIVE)));
     public static final BooleanSetting LYRICS_FORCE_CAPITALIZE = new BooleanSetting("morphe_music_lyrics_force_capitalize", FALSE, false, parent(LYRICS_ENABLED));
     public static final BooleanSetting LYRICS_STRIP_TRAILING_PUNCTUATION = new BooleanSetting("morphe_music_lyrics_strip_trailing_punctuation", FALSE, false, parent(LYRICS_ENABLED));
     public static final BooleanSetting LYRICS_HAN_FORM = new BooleanSetting("morphe_music_lyrics_han_form", FALSE, false, parent(LYRICS_ENABLED));
@@ -335,7 +361,7 @@ public class Settings extends SharedYouTubeSettings {
     public static final StringSetting LYRICS_MINI_INSTRUMENTAL = new StringSetting("morphe_music_lyrics_mini_instrumental", MiniLyricsFormatter.DEFAULT_INSTRUMENTAL, false, parentsAll(parent(LYRICS_ENABLED), parentsAny(LYRICS_MINIPLAYER, LYRICS_MEDIASESSION)));
     public static final IntegerSetting LYRICS_MINI_NEXT_OFFSET_MS = new IntegerSetting("morphe_music_lyrics_mini_next_offset_ms", -500, false, parentsAll(parent(LYRICS_ENABLED), parentsAny(LYRICS_MINIPLAYER, LYRICS_MEDIASESSION)));
     public static final BooleanSetting LYRICS_USE_EMBEDDED = new BooleanSetting("morphe_music_lyrics_use_embedded", TRUE, true, parent(LYRICS_ENABLED));
-    public static final StringSetting LYRICS_CAPTION_COOKIES = new StringSetting("morphe_music_lyrics_caption_cookies", "", false, parent(LYRICS_ENABLED));
+    public static final StringSetting LYRICS_CAPTION_COOKIES = new StringSetting("morphe_music_lyrics_caption_cookies", "", ImportExport.INCLUDE_SENSITIVE, parent(LYRICS_ENABLED));
     /** Preferred offline Japanese analyzer ("kuromoji" or "sudachi") when both are downloaded. */
     public static final StringSetting LYRICS_JAPANESE_DICT_ENGINE = new StringSetting("morphe_music_lyrics_japanese_dict_engine", "kuromoji", false, parentsAll(parent(LYRICS_ENABLED), parent(LYRICS_SHOW_ROMANIZE_BUTTON)));
     /** CLDR reading style: "bgn" for a plain non-native reading, "standard" for the academic table. */
@@ -352,7 +378,7 @@ public class Settings extends SharedYouTubeSettings {
     public static final BooleanSetting LYRICS_SHARE_GUESS_MODE = new BooleanSetting("morphe_music_lyrics_share_guess_mode", FALSE, false, parent(LYRICS_ENABLED));
     /** User-editable stopword list for the local word-cloud share card (comma/space separated). */
     public static final StringSetting LYRICS_WORD_CLOUD_STOPWORDS = new StringSetting("morphe_music_lyrics_word_cloud_stopwords", WordCloudStopwords.DEFAULT, false, parent(LYRICS_ENABLED));
-    /** User-defined proper nouns excluded from the word cloud; comma/space separated. */
+    /** User-defined proper nouns ImportExport.EXCLUDEd from the word cloud; comma/space separated. */
     public static final StringSetting LYRICS_WORD_CLOUD_PROPER_NOUNS = new StringSetting("morphe_music_lyrics_word_cloud_proper_nouns", "", false, parent(LYRICS_ENABLED));
     /** Remembered state for showing the English time-of-day element on share cards. */
     public static final BooleanSetting LYRICS_SHARE_SHOW_TIME_OF_DAY = new BooleanSetting("morphe_music_lyrics_share_show_time_of_day", FALSE, false, parent(LYRICS_ENABLED));
@@ -367,71 +393,89 @@ public class Settings extends SharedYouTubeSettings {
     public static final String SHARE_BG_COVER = "cover";
     public static final String SHARE_BG_COLOR = "color";
     public static final String SHARE_BG_PHOTO = "photo";
+    public static final String SHARE_BG_ANIMATED_ARTWORK = "animated_artwork";
     public static final StringSetting LYRICS_SHARE_BG_MODE = new StringSetting("morphe_music_lyrics_share_bg_mode", SHARE_BG_BLUR, false, parent(LYRICS_ENABLED));
-    /** Remembered ARGB of the chosen share-card solid background (custom colours included). */
+    /** Remembered ARGB of the chosen share-card solid background (custom colors included). */
     public static final StringSetting LYRICS_SHARE_BG_COLOR = new StringSetting("morphe_music_lyrics_share_bg_color", "", false, parent(LYRICS_ENABLED));
-    /** Solid background swatch slot for share cards: -1 custom, 0 live album colour, 1..6 fixed presets. */
+    /** Solid background swatch slot for share cards: -1 custom, 0 live album color, 1..6 fixed presets. */
     public static final IntegerSetting LYRICS_SHARE_BG_COLOR_SLOT = new IntegerSetting("morphe_music_lyrics_share_bg_color_slot", 0, false, parent(LYRICS_ENABLED));
-    /** Share card text colour slot: 0 default white, 1 auto (album sampled), 2..9 presets, -1 custom. */
+    /** Share card text color slot: 0 default white, 1 auto (album sampled), 2..9 presets, -1 custom. */
     public static final IntegerSetting LYRICS_SHARE_TEXT_COLOR_SLOT = new IntegerSetting("morphe_music_lyrics_share_text_color_slot", 0, false, parent(LYRICS_ENABLED));
-    /** Custom share card text colour used when LYRICS_SHARE_TEXT_COLOR_SLOT is -1. */
+    /** Custom share card text color used when LYRICS_SHARE_TEXT_COLOR_SLOT is -1. */
     public static final StringSetting LYRICS_SHARE_TEXT_COLOR = new StringSetting("morphe_music_lyrics_share_text_color", "#FFFFFF", false, parent(LYRICS_ENABLED));
+    /** Background of the app. Only the lyrics panel and fullscreen have it, not the share card. */
+    public static final String LYRICS_BG_DEFAULT = "default";
+    private static final String LYRICS_BG_CUSTOM_COLOR = "#1A1A22";
     /** Dedicated background style for lyrics panel (and shared default when separate is off). */
     public static final StringSetting LYRICS_PANEL_BG_MODE = new StringSetting("morphe_music_lyrics_panel_bg_mode", SHARE_BG_BLUR, false, parent(LYRICS_ENABLED));
-    /** Dedicated ARGB solid colour for lyrics panel (and shared default when separate is off). */
-    public static final StringSetting LYRICS_PANEL_BG_COLOR = new StringSetting("morphe_music_lyrics_panel_bg_color", "", false, parent(LYRICS_ENABLED));
+    public static final BooleanSetting LYRICS_DYNAMIC_BACKGROUND_ANIMATED = new BooleanSetting("morphe_music_lyrics_dynamic_background_animated", TRUE, false, parentsAll(parent(LYRICS_ENABLED), new StyleAvailability(LYRICS_PANEL_BG_MODE, SHARE_BG_BLUR, SHARE_BG_ANIMATED_ARTWORK)));
+    /** Dedicated solid color for lyrics panel (and shared default when separate is off). */
+    public static final StringSetting LYRICS_PANEL_BG_COLOR = new StringSetting("morphe_music_lyrics_panel_bg_color", LYRICS_BG_CUSTOM_COLOR, false, parent(LYRICS_ENABLED));
     /** Dedicated solid swatch slot for lyrics panel: -1 custom, 0 album, 1..6 presets. */
-    public static final IntegerSetting LYRICS_PANEL_BG_COLOR_SLOT = new IntegerSetting("morphe_music_lyrics_panel_bg_color_slot", 0, false, parent(LYRICS_ENABLED));
+    public static final IntegerSetting LYRICS_PANEL_BG_COLOR_SLOT = new IntegerSetting("morphe_music_lyrics_panel_bg_color_slot", 0, false, parentsAll(parent(LYRICS_ENABLED), new StyleAvailability(LYRICS_PANEL_BG_MODE, SHARE_BG_COLOR)));
     /** Whether fullscreen lyrics use separate background settings from the lyrics panel. */
     public static final BooleanSetting LYRICS_PANEL_BG_SEPARATE = new BooleanSetting("morphe_music_lyrics_panel_bg_separate", FALSE, false, parent(LYRICS_ENABLED));
-    /** Dedicated fullscreen dynamic blur setting when LYRICS_PANEL_BG_SEPARATE is enabled. */
-    public static final BooleanSetting LYRICS_FULLSCREEN_DYNAMIC_BACKGROUND = new BooleanSetting("morphe_music_lyrics_fullscreen_dynamic_background", TRUE, false, parent(LYRICS_ENABLED));
-    /** Dedicated fullscreen dynamic blur animation setting when LYRICS_PANEL_BG_SEPARATE is enabled. */
-    public static final BooleanSetting LYRICS_FULLSCREEN_DYNAMIC_BACKGROUND_ANIMATED = new BooleanSetting("morphe_music_lyrics_fullscreen_dynamic_background_animated", TRUE, false, parent(LYRICS_ENABLED));
     /** Dedicated fullscreen background style when LYRICS_PANEL_BG_SEPARATE is enabled. */
-    public static final StringSetting LYRICS_FULLSCREEN_BG_MODE = new StringSetting("morphe_music_lyrics_fullscreen_bg_mode", SHARE_BG_BLUR, false, parent(LYRICS_ENABLED));
-    /** Dedicated fullscreen ARGB solid colour when LYRICS_PANEL_BG_SEPARATE is enabled. */
-    public static final StringSetting LYRICS_FULLSCREEN_BG_COLOR = new StringSetting("morphe_music_lyrics_fullscreen_bg_color", "", false, parent(LYRICS_ENABLED));
+    public static final StringSetting LYRICS_FULLSCREEN_BG_MODE = new StringSetting("morphe_music_lyrics_fullscreen_bg_mode", SHARE_BG_BLUR, false, parentsAll(LYRICS_ENABLED, LYRICS_PANEL_BG_SEPARATE));
+    /** Dedicated fullscreen dynamic blur animation setting when LYRICS_PANEL_BG_SEPARATE is enabled. */
+    public static final BooleanSetting LYRICS_FULLSCREEN_DYNAMIC_BACKGROUND_ANIMATED = new BooleanSetting("morphe_music_lyrics_fullscreen_dynamic_background_animated", TRUE, false, parentsAll(parent(LYRICS_ENABLED), parent(LYRICS_PANEL_BG_SEPARATE), new StyleAvailability(LYRICS_FULLSCREEN_BG_MODE, SHARE_BG_BLUR, SHARE_BG_ANIMATED_ARTWORK)));
+    /** Dedicated fullscreen solid color when LYRICS_PANEL_BG_SEPARATE is enabled. */
+    public static final StringSetting LYRICS_FULLSCREEN_BG_COLOR = new StringSetting("morphe_music_lyrics_fullscreen_bg_color", LYRICS_BG_CUSTOM_COLOR, false, parent(LYRICS_ENABLED));
     /** Dedicated fullscreen solid swatch slot when LYRICS_PANEL_BG_SEPARATE is enabled. */
-    public static final IntegerSetting LYRICS_FULLSCREEN_BG_COLOR_SLOT = new IntegerSetting("morphe_music_lyrics_fullscreen_bg_color_slot", 0, false, parent(LYRICS_ENABLED));
-    /** Whether fullscreen lyrics use a separate text colour from the lyrics panel. */
+    public static final IntegerSetting LYRICS_FULLSCREEN_BG_COLOR_SLOT = new IntegerSetting("morphe_music_lyrics_fullscreen_bg_color_slot", 0, false, parentsAll(parent(LYRICS_ENABLED), parent(LYRICS_PANEL_BG_SEPARATE), new StyleAvailability(LYRICS_FULLSCREEN_BG_MODE, SHARE_BG_COLOR)));
+    public static final BooleanSetting LYRICS_DUET_COLORS_ENABLED = new BooleanSetting("morphe_music_lyrics_duet_colors_enabled", FALSE, false, parent(LYRICS_ENABLED));
+    public static final StringSetting LYRICS_DUET_COLOR_V2 = new StringSetting("morphe_music_lyrics_duet_color_v2", "#FFD54F", false, parent(LYRICS_ENABLED));
+    public static final StringSetting LYRICS_DUET_COLOR_V3 = new StringSetting("morphe_music_lyrics_duet_color_v3", "#FF8A80", false, parent(LYRICS_ENABLED));
+    public static final StringSetting LYRICS_DUET_COLOR_V4 = new StringSetting("morphe_music_lyrics_duet_color_v4", "#69F0AE", false, parent(LYRICS_ENABLED));
+    public static final StringSetting LYRICS_DUET_COLOR_V1000 = new StringSetting("morphe_music_lyrics_duet_color_v1000", "#4FC3F7", false, parent(LYRICS_ENABLED));
+    public static final StringSetting LYRICS_DUET_COLOR_V2000 = new StringSetting("morphe_music_lyrics_duet_color_v2000", "#B388FF", false, parent(LYRICS_ENABLED));
+    /** Whether fullscreen lyrics use a separate text color from the lyrics panel. */
     public static final BooleanSetting LYRICS_TEXT_COLOR_SEPARATE = new BooleanSetting("morphe_music_lyrics_text_color_separate", FALSE, false, parent(LYRICS_ENABLED));
-    /** Panel (or shared) text colour slot: 0 default white, 1 auto (album sampled), 2..9 presets, -1 custom. */
+    /** Dedicated fullscreen text size when LYRICS_TEXT_COLOR_SEPARATE is enabled. */
+    public static final IntegerSetting LYRICS_FULLSCREEN_TEXT_SIZE = new IntegerSetting("morphe_music_lyrics_fullscreen_text_size", 28, false, parentsAll(LYRICS_ENABLED, LYRICS_TEXT_COLOR_SEPARATE));
+    /** Panel (or shared) text color slot: 0 default white, 1 auto (album sampled), 2..9 presets, -1 custom. */
     public static final IntegerSetting LYRICS_TEXT_COLOR_SLOT = new IntegerSetting("morphe_music_lyrics_text_color_slot", 0, false, parent(LYRICS_ENABLED));
     /**
-     * Panel (or shared) custom text colour used when LYRICS_TEXT_COLOR_SLOT is -1.
+     * Panel (or shared) custom text color used when LYRICS_TEXT_COLOR_SLOT is -1.
      * Retains the legacy key name for backward preference compatibility.
      */
     public static final StringSetting LYRICS_FULLSCREEN_TEXT_COLOR = new StringSetting("morphe_music_lyrics_fullscreen_text_color", "#FFFFFF", false, parent(LYRICS_ENABLED));
-    /** Dedicated fullscreen text colour slot when LYRICS_TEXT_COLOR_SEPARATE is enabled. */
-    public static final IntegerSetting LYRICS_FULLSCREEN_TEXT_COLOR_SLOT = new IntegerSetting("morphe_music_lyrics_fullscreen_text_color_slot", 0, false, parent(LYRICS_ENABLED));
-    /** Dedicated fullscreen custom text colour when LYRICS_FULLSCREEN_TEXT_COLOR_SLOT is -1. */
+    /** Dedicated fullscreen text color slot when LYRICS_TEXT_COLOR_SEPARATE is enabled. */
+    public static final IntegerSetting LYRICS_FULLSCREEN_TEXT_COLOR_SLOT = new IntegerSetting("morphe_music_lyrics_fullscreen_text_color_slot", 0, false, parentsAll(LYRICS_ENABLED, LYRICS_TEXT_COLOR_SEPARATE));
+    /** Dedicated fullscreen custom text color when LYRICS_FULLSCREEN_TEXT_COLOR_SLOT is -1. */
     public static final StringSetting LYRICS_FULLSCREEN_CUSTOM_TEXT_COLOR = new StringSetting("morphe_music_lyrics_fullscreen_custom_text_color", "#FFFFFF", false, parent(LYRICS_ENABLED));
-    /** Whether multi-agent duet lyrics are color-coded by TTML vocal role. */
-    public static final BooleanSetting LYRICS_DUET_COLORS_ENABLED = new BooleanSetting("morphe_music_lyrics_duet_colors_enabled", FALSE, false, parent(LYRICS_ENABLED));
-    /** Custom hex colors for TTML duet vocal agents: v1, v2, v3+, and centered group (v1000/v2000). */
-    public static final StringSetting LYRICS_DUET_COLOR_V1 = new StringSetting("morphe_music_lyrics_duet_color_v1", "#7AC4FF", false, parent(LYRICS_ENABLED));
-    public static final StringSetting LYRICS_DUET_COLOR_V2 = new StringSetting("morphe_music_lyrics_duet_color_v2", "#FF8FB8", false, parent(LYRICS_ENABLED));
-    public static final StringSetting LYRICS_DUET_COLOR_V3 = new StringSetting("morphe_music_lyrics_duet_color_v3", "#FFD479", false, parent(LYRICS_ENABLED));
-    public static final StringSetting LYRICS_DUET_COLOR_GROUP = new StringSetting("morphe_music_lyrics_duet_color_group", "#C69CFF", false, parent(LYRICS_ENABLED));
 
     // Lyrics metadata and line filtering live with the filter itself. Touching that class
     // is what puts the three settings into the framework's registry.
     static {
         LyricsFilterDefaults.register();
+        ExportLyricsProvider.register();
     }
 
     // Miscellaneous
-    public static final EnumSetting<ClientType> SPOOF_VIDEO_STREAMS_CLIENT_TYPE = new EnumSetting<>("morphe_spoof_video_streams_client_type", ClientType.TV_SIMPLY, true, parent(SPOOF_VIDEO_STREAMS));
+    public static final EnumSetting<ClientType> SPOOF_VIDEO_STREAMS_CLIENT_TYPE = new EnumSetting<>("morphe_spoof_video_streams_client_type", ClientType.TV_SABR, true, parent(SPOOF_VIDEO_STREAMS));
     public static final BooleanSetting PLAY_ALBUMS_SONGS = new BooleanSetting("morphe_music_play_album_songs", FALSE, true);
+
+    // Gradient effects
+    public static final BooleanSetting DISABLE_PLAYER_BACKGROUND_GRADIENT = new BooleanSetting("morphe_music_disable_player_background_gradient", FALSE, true);
+    public static final BooleanSetting DISABLE_HOME_TAB_GRADIENT = new BooleanSetting("morphe_music_disable_home_tab_gradient", FALSE, true);
+    public static final BooleanSetting DISABLE_HEADER_GRADIENT = new BooleanSetting("morphe_music_disable_header_gradient", FALSE);
 
     // Player
     public static final BooleanSetting AB_LOOP = new BooleanSetting("morphe_music_ab_loop", FALSE);
+    public static final BooleanSetting SAVE_START_TIME = new BooleanSetting("morphe_music_save_start_time", TRUE);
+    public static final BooleanSetting APPLE_MUSIC_PLAYER = new BooleanSetting("morphe_music_apple_music_player", FALSE, true);
+    public static final BooleanSetting SHARP_ALBUM_ART_CORNERS = new BooleanSetting("morphe_music_sharp_album_art_corners", FALSE, true);
     public static final BooleanSetting APPLE_MUSIC_ARTWORK = new BooleanSetting("morphe_music_apple_music_artwork", FALSE, true);
     public static final BooleanSetting SPOTIFY_CANVAS = new BooleanSetting("morphe_music_spotify_canvas", FALSE, true);
     public static final BooleanSetting YANDEX_MUSIC_VIDEO_SHOT = new BooleanSetting("morphe_music_yandex_music_video_shot", FALSE, true);
-    public static final IntegerSetting ARTWORK_BACKGROUND_BRIGHTNESS = new IntegerSetting("morphe_music_artwork_background_brightness", 65, false, parentsAny(SPOTIFY_CANVAS, YANDEX_MUSIC_VIDEO_SHOT));
+    public static final BooleanSetting FULLSCREEN_ANIMATED_PLAYER = new BooleanSetting("morphe_music_fullscreen_animated_player", FALSE, true, parentsAny(SPOTIFY_CANVAS, APPLE_MUSIC_ARTWORK, YANDEX_MUSIC_VIDEO_SHOT));
+    public static final BooleanSetting FULLSCREEN_EXCLUDE_APPLE_ARTWORK = new BooleanSetting("morphe_music_fullscreen_exclude_apple_artwork", FALSE, true, parentsAll(parent(FULLSCREEN_ANIMATED_PLAYER), parent(APPLE_MUSIC_ARTWORK)));
+    public static final BooleanSetting FULLSCREEN_HIDE_STATUS_BAR = new BooleanSetting("morphe_music_fullscreen_hide_status_bar", FALSE, false, parent(FULLSCREEN_ANIMATED_PLAYER));
+    public static final IntegerSetting ARTWORK_BACKGROUND_BRIGHTNESS = new IntegerSetting("morphe_music_artwork_background_brightness", 65, false, parentsAny(SPOTIFY_CANVAS, YANDEX_MUSIC_VIDEO_SHOT, FULLSCREEN_ANIMATED_PLAYER));
     public static final EnumSetting<ArtworkSource> ANIMATED_ARTWORK_PRIORITY = new EnumSetting<>("morphe_music_animated_artwork_priority", ArtworkSource.SPOTIFY_CANVAS, parentsAny(SPOTIFY_CANVAS, APPLE_MUSIC_ARTWORK, YANDEX_MUSIC_VIDEO_SHOT));
+    public static final BooleanSetting GLASS_ACTION_BUTTONS = new BooleanSetting("morphe_music_glass_action_buttons", FALSE, true);
+    public static final BooleanSetting MANUAL_MUSIC_REPLACEMENT = new BooleanSetting("morphe_music_manual_replacement", FALSE);
     public static final BooleanSetting AUTO_SONG_VERSION = new BooleanSetting("morphe_music_auto_song_version", FALSE);
     public static final BooleanSetting DISABLE_AUDIO_DUCKING = new BooleanSetting("morphe_music_disable_audio_ducking", FALSE, true);
     public static final BooleanSetting DISABLE_AUTO_CAPTIONS = new BooleanSetting("morphe_music_disable_auto_captions", FALSE);
@@ -446,15 +490,19 @@ public class Settings extends SharedYouTubeSettings {
     public static final BooleanSetting HIDE_REPEAT_BUTTON = new BooleanSetting("morphe_music_hide_repeat_button", FALSE, true);
     public static final BooleanSetting HIDE_SHUFFLE_BUTTON = new BooleanSetting("morphe_music_hide_shuffle_button", FALSE, true);
     public static final BooleanSetting NO_AUTOMATIC_MIX = new BooleanSetting("morphe_music_no_automatic_mix", FALSE);
-    public static final IntegerSetting PLAYBACK_SPEED = new IntegerSetting("morphe_music_playback_speed", 100);
-    public static final BooleanSetting PLAYBACK_SPEED_CHANGE_PITCH = new BooleanSetting("morphe_music_playback_speed_change_pitch", FALSE);
+    public static final BooleanSetting PLAYBACK_SPEED_ENABLED = new BooleanSetting("morphe_music_playback_speed_enabled", TRUE, true);
+    public static final FloatSetting PLAYBACK_SPEED = new FloatSetting("morphe_music_playback_speed_factor", 1.0f, parent(PLAYBACK_SPEED_ENABLED));
+    public static final BooleanSetting PLAYBACK_SPEED_CHANGE_PITCH = new BooleanSetting("morphe_music_playback_speed_change_pitch", FALSE, parent(PLAYBACK_SPEED_ENABLED));
+    public static final FloatSetting PLAYBACK_PITCH = new FloatSetting("morphe_music_playback_pitch_factor", 1.0f, parentsAll(parent(PLAYBACK_SPEED_ENABLED), parentNot(PLAYBACK_SPEED_CHANGE_PITCH)));
     public static final EnumSetting<TapAction> PLAYLIST_TRACK_TAP_ACTION = new EnumSetting<>("morphe_music_playlist_track_tap_action", TapAction.DEFAULT);
     public static final BooleanSetting QUEUE_LIKE_FILTER = new BooleanSetting("morphe_music_queue_like_filter", FALSE);
     public static final IntegerSetting QUEUE_LIKE_FILTER_MINIMUM_LIKES = new IntegerSetting("morphe_music_queue_like_filter_minimum_likes", 1000, parent(QUEUE_LIKE_FILTER));
     public static final BooleanSetting REMEMBER_REPEAT_STATE = new BooleanSetting("morphe_music_remember_repeat_state", FALSE, true, parentNot(HIDE_REPEAT_BUTTON));
     public static final BooleanSetting REMEMBER_SHUFFLE_STATE = new BooleanSetting("morphe_music_remember_shuffle_state", FALSE, true, parentNot(HIDE_SHUFFLE_BUTTON));
     public static final BooleanSetting SAVED_SHUFFLE_STATE = new BooleanSetting("morphe_music_saved_shuffle_state", FALSE, parent(REMEMBER_SHUFFLE_STATE));
+    public static final BooleanSetting SHUFFLE_UNPLAYED_ALBUMS = new BooleanSetting("morphe_music_shuffle_unplayed_albums", FALSE, parentNot(HIDE_SHUFFLE_BUTTON));
     public static final BooleanSetting REPLACE_SHUFFLE_WITH_LOOP_BUTTON = new BooleanSetting("morphe_music_replace_shuffle_with_loop_button", FALSE, true, parentNot(HIDE_NOTIFICATION_MEDIA_PREV_NEXT));
+    public static final EnumSetting<UploadDateFormat> UPLOAD_DATE = new EnumSetting<>("morphe_music_upload_date", UploadDateFormat.OFF, true);
 
     // Action buttons
     public static final BooleanSetting HIDE_ACTION_BAR = new BooleanSetting("morphe_music_hide_action_bar", FALSE, true);
@@ -466,6 +514,7 @@ public class Settings extends SharedYouTubeSettings {
     public static final BooleanSetting HIDE_SAVE_BUTTON = new BooleanSetting("morphe_music_hide_save_button", FALSE, true, parentNot(HIDE_ACTION_BAR));
     public static final BooleanSetting HIDE_DOWNLOAD_BUTTON = new BooleanSetting("morphe_music_hide_download_button", FALSE, true, parentNot(HIDE_ACTION_BAR));
     public static final BooleanSetting HIDE_RADIO_BUTTON = new BooleanSetting("morphe_music_hide_radio_button", FALSE, true, parentNot(HIDE_ACTION_BAR));
+    public static final BooleanSetting PLAYER_VIEW_COUNT = new BooleanSetting("morphe_music_player_view_count", FALSE, true);
 
     // Comments
     public static final BooleanSetting HIDE_COMMENTS_COMMUNITY_GUIDELINES = new BooleanSetting("morphe_music_hide_comments_community_guidelines", FALSE);
@@ -483,15 +532,16 @@ public class Settings extends SharedYouTubeSettings {
     public static final IntegerSetting SMART_LOUDNESS_CONFIRMED_GAIN = new IntegerSetting("morphe_music_smart_loudness_confirmed_gain", 3);
     public static final BooleanSetting SMART_LOUDNESS_AUTO_LIMIT = new BooleanSetting("morphe_music_smart_loudness_auto_limit", FALSE);
     public static final IntegerSetting SMART_LOUDNESS_SONG_BOOST = new IntegerSetting("morphe_music_smart_loudness_song_boost", 0);
+    public static final StringSetting SOUND_FX_CONFIG = new StringSetting("morphe_music_sound_fx_config", "", false, parent(SMART_LOUDNESS));
+    public static final BooleanSetting SHOW_SOUND_STUDIO_PLAYER_BUTTON = new BooleanSetting("morphe_music_show_sound_studio_player_button", TRUE, true, parent(SMART_LOUDNESS));
 
     // Crossfade
-    private static final Setting.Availability CROSSFADE_AVAILABILITY = new CrossfadeAvailability();
     public static final BooleanSetting CROSSFADE_ENABLED = new BooleanSetting("morphe_music_crossfade_enabled", FALSE, true);
-    public static final EnumSetting<FadeCurve> CROSSFADE_CURVE = new EnumSetting<>("morphe_music_crossfade_curve", FadeCurve.EQUAL_POWER, parentsAll(CROSSFADE_AVAILABILITY, parent(CROSSFADE_ENABLED)));
-    public static final EnumSetting<CrossFadeDuration> CROSSFADE_DURATION = new EnumSetting<>("morphe_music_crossfade_duration", CrossFadeDuration.MILLISECONDS_3000, parentsAll(CROSSFADE_AVAILABILITY, parent(CROSSFADE_ENABLED)));
-    public static final BooleanSetting CROSSFADE_ON_SKIP = new BooleanSetting("morphe_music_crossfade_on_skip", TRUE, parentsAll(CROSSFADE_AVAILABILITY, parent(CROSSFADE_ENABLED)));
-    public static final BooleanSetting CROSSFADE_ON_AUTO_ADVANCE = new BooleanSetting("morphe_music_crossfade_on_auto_advance", TRUE, parentsAll(CROSSFADE_AVAILABILITY, parent(CROSSFADE_ENABLED)));
-    public static final BooleanSetting CROSSFADE_SESSION_CONTROL = new BooleanSetting("morphe_music_crossfade_session_control", TRUE, parentsAll(CROSSFADE_AVAILABILITY, parent(CROSSFADE_ENABLED)));
+    public static final EnumSetting<FadeCurve> CROSSFADE_CURVE = new EnumSetting<>("morphe_music_crossfade_curve", FadeCurve.EQUAL_POWER, parent(CROSSFADE_ENABLED));
+    public static final EnumSetting<CrossFadeDuration> CROSSFADE_DURATION = new EnumSetting<>("morphe_music_crossfade_duration", CrossFadeDuration.MILLISECONDS_3000, parent(CROSSFADE_ENABLED));
+    public static final BooleanSetting CROSSFADE_ON_SKIP = new BooleanSetting("morphe_music_crossfade_on_skip", TRUE, parent(CROSSFADE_ENABLED));
+    public static final BooleanSetting CROSSFADE_ON_AUTO_ADVANCE = new BooleanSetting("morphe_music_crossfade_on_auto_advance", TRUE, parent(CROSSFADE_ENABLED));
+    public static final BooleanSetting CROSSFADE_SESSION_CONTROL = new BooleanSetting("morphe_music_crossfade_session_control", TRUE, parent(CROSSFADE_ENABLED));
 
     // Downloads
     public static final BooleanSetting SYNC_IN_APP_DOWNLOADS = new BooleanSetting("morphe_music_sync_in_app_downloads", TRUE, DOWNLOAD_MODE.availability(DownloadMode.IN_APP));
@@ -539,22 +589,25 @@ public class Settings extends SharedYouTubeSettings {
     public static final BooleanSetting DISABLE_MINIPLAYER_SWIPE_TO_CHANGE_TRACK = new BooleanSetting("morphe_music_disable_miniplayer_swipe_to_change_track", FALSE, true);
     public static final BooleanSetting ENABLE_FORCED_MINIPLAYER = new BooleanSetting("morphe_music_enable_forced_miniplayer", FALSE, true);
     public static final BooleanSetting ENABLE_SWIPE_TO_DISMISS_MINIPLAYER = new BooleanSetting("morphe_music_enable_swipe_to_dismiss_miniplayer", FALSE, true);
-    public static final BooleanSetting MINIPLAYER_DISMISSED = new BooleanSetting("morphe_music_miniplayer_dismissed", FALSE, false, false, null, parent(ENABLE_SWIPE_TO_DISMISS_MINIPLAYER));
+    public static final BooleanSetting MINIPLAYER_DISMISSED = new BooleanSetting("morphe_music_miniplayer_dismissed", FALSE, false, ImportExport.EXCLUDE, null, parent(ENABLE_SWIPE_TO_DISMISS_MINIPLAYER));
     public static final BooleanSetting MINIPLAYER_NEXT_BUTTON = new BooleanSetting("morphe_music_miniplayer_next_button", TRUE, true);
     public static final BooleanSetting MINIPLAYER_PREVIOUS_BUTTON = new BooleanSetting("morphe_music_miniplayer_previous_button", TRUE, true);
     public static final BooleanSetting MINIPLAYER_GLASS = new BooleanSetting("morphe_music_miniplayer_glass", FALSE, true);
     public static final BooleanSetting MINIPLAYER_GLASS_MERGE_NAVIGATION_BAR = new BooleanSetting("morphe_music_miniplayer_glass_merge_navigation_bar", FALSE, true, parentsAll(parent(NAVIGATION_BAR_GLASS), parent(MINIPLAYER_GLASS), parentNot(HIDE_NAVIGATION_BAR)));
+    public static final BooleanSetting MINIPLAYER_GLASS_NORMAL_IN_PANELS = new BooleanSetting("morphe_music_miniplayer_glass_normal_in_panels", FALSE, true, parent(MINIPLAYER_GLASS));
     public static final IntegerSetting MINIPLAYER_GLASS_OPACITY = new IntegerSetting("morphe_music_miniplayer_glass_opacity", 20, false, parent(MINIPLAYER_GLASS));
     public static final IntegerSetting MINIPLAYER_GLASS_BLUR = new IntegerSetting("morphe_music_miniplayer_glass_blur", 20, false, parent(MINIPLAYER_GLASS));
-    public static final IntegerSetting MINIPLAYER_GLASS_RIM = new IntegerSetting("morphe_music_miniplayer_glass_rim", 50, false, parent(MINIPLAYER_GLASS));
+    public static final IntegerSetting MINIPLAYER_GLASS_RIM = new IntegerSetting("morphe_music_miniplayer_glass_rim", 30, false, parent(MINIPLAYER_GLASS));
     public static final BooleanSetting MINIPLAYER_GLASS_LIGHT = new BooleanSetting("morphe_music_miniplayer_glass_light", FALSE, false, parent(MINIPLAYER_GLASS));
     public static final BooleanSetting MINIPLAYER_GLASS_ALBUM_TINT = new BooleanSetting("morphe_music_miniplayer_glass_album_tint", TRUE, false, parent(MINIPLAYER_GLASS));
     public static final BooleanSetting MINIPLAYER_GLASS_SPINNING_ARTWORK = new BooleanSetting("morphe_music_miniplayer_glass_spinning_artwork", FALSE, false, parent(MINIPLAYER_GLASS));
     public static final BooleanSetting MINIPLAYER_GLASS_HIDE_PROGRESS_BAR = new BooleanSetting("morphe_music_miniplayer_glass_hide_progress_bar", FALSE, false, parent(MINIPLAYER_GLASS));
+    public static final BooleanSetting MINIPLAYER_TOP_PROGRESS_BAR = new BooleanSetting("morphe_music_miniplayer_top_progress_bar", FALSE, false, new TopProgressBarAvailability());
     public static final IntegerSetting MINIPLAYER_GLASS_CORNER_RADIUS = new IntegerSetting("morphe_music_miniplayer_glass_corner_radius", 18, false, parent(MINIPLAYER_GLASS));
     public static final IntegerSetting MINIPLAYER_GLASS_ARTWORK_PADDING = new IntegerSetting("morphe_music_miniplayer_glass_artwork_padding", 7, false, parent(MINIPLAYER_GLASS));
-    public static final BooleanSetting CHANGE_MINIPLAYER_COLOR = new BooleanSetting("morphe_music_change_miniplayer_color", FALSE, true, parentNot(MINIPLAYER_GLASS));
-    public static final BooleanSetting CHANGE_NAVIGATION_BAR_COLOR = new BooleanSetting("morphe_music_change_navigation_bar_color", FALSE, true, parentsAll(parent(CHANGE_MINIPLAYER_COLOR), parentNot(NAVIGATION_BAR_GLASS)));
+    public static final StringSetting MINIPLAYER_COLOR = new StringSetting("morphe_music_miniplayer_color", ChangeMiniplayerColorPatch.COLOR_DEFAULT, true, parentNot(MINIPLAYER_GLASS));
+    public static final StringSetting CUSTOM_MINIPLAYER_COLOR_VALUE = new StringSetting("morphe_music_custom_miniplayer_color_value", "#3F51B5", true, parentNot(MINIPLAYER_GLASS));
+    public static final BooleanSetting CHANGE_NAVIGATION_BAR_COLOR = new BooleanSetting("morphe_music_change_navigation_bar_color", FALSE, true, parentsAll(parentNot(MINIPLAYER_COLOR, ChangeMiniplayerColorPatch.COLOR_DEFAULT), parentNot(NAVIGATION_BAR_GLASS)));
 
     // SoundProof
     public static final BooleanSetting SOUNDPROOF_SHOW_BUTTON = new BooleanSetting("morphe_music_soundproof_show_button", FALSE, true);
@@ -564,22 +617,30 @@ public class Settings extends SharedYouTubeSettings {
     public static final IntegerSetting SOUNDPROOF_MINIMUM_AI_PERCENT = new IntegerSetting("morphe_music_soundproof_minimum_ai_percent", AiDetectionPolicy.DEFAULT_MINIMUM_AI_PERCENT, false, parentsAny(SOUNDPROOF_SHOW_BUTTON, SOUNDPROOF_SKIP_AI_ARTISTS));
     public static final IntegerSetting SOUNDPROOF_MINIMUM_VOTES = new IntegerSetting("morphe_music_soundproof_minimum_votes", AiDetectionPolicy.DEFAULT_MINIMUM_VOTES, false, parentsAny(SOUNDPROOF_SHOW_BUTTON, SOUNDPROOF_SKIP_AI_ARTISTS));
 
+    // Spectrogram
+    public static final BooleanSetting SPECTROGRAM = new BooleanSetting("morphe_music_spectrogram", FALSE, true);
+    public static final BooleanSetting SPECTROGRAM_TOP_BAR_BUTTON = new BooleanSetting("morphe_music_spectrogram_top_bar_button", FALSE, true, parent(SPECTROGRAM));
+    public static final FloatSetting SPECTROGRAM_MIN_HZ = new FloatSetting("morphe_music_spectrogram_min_hz", 20f);
+    public static final FloatSetting SPECTROGRAM_MAX_HZ = new FloatSetting("morphe_music_spectrogram_max_hz", 24000f);
+    public static final FloatSetting SPECTROGRAM_SECONDS = new FloatSetting("morphe_music_spectrogram_seconds", 8f);
+    public static final EnumSetting<SpectrogramColors> SPECTROGRAM_COLORS = new EnumSetting<>("morphe_music_spectrogram_colors", SpectrogramColors.FIRE);
+    public static final IntegerSetting SPECTROGRAM_FLOOR = new IntegerSetting("morphe_music_spectrogram_floor", -80);
+    public static final IntegerSetting SPECTROGRAM_SYNC = new IntegerSetting("morphe_music_spectrogram_sync_offset", 0);
+    public static final EnumSetting<SpectrogramQuality> SPECTROGRAM_QUALITY = new EnumSetting<>("morphe_music_spectrogram_quality", SpectrogramQuality.HIGH);
+    public static final BooleanSetting SPECTROGRAM_LOGARITHMIC = new BooleanSetting("morphe_music_spectrogram_logarithmic", TRUE);
+
     // Scrobbling
     public static final BooleanSetting LISTENBRAINZ_SCROBBLING = new BooleanSetting("morphe_music_listenbrainz_enabled", FALSE, true);
-    public static final StringSetting LISTENBRAINZ_USER_TOKEN = new StringSetting("morphe_music_listenbrainz_token", "", false, parent(LISTENBRAINZ_SCROBBLING));
+    public static final StringSetting LISTENBRAINZ_USER_TOKEN = new StringSetting("morphe_music_listenbrainz_token", "", ImportExport.INCLUDE_SENSITIVE, parent(LISTENBRAINZ_SCROBBLING));
     public static final StringSetting LISTENBRAINZ_API_URL = new StringSetting("morphe_music_listenbrainz_api_url", "https://api.listenbrainz.org/", parent(LISTENBRAINZ_SCROBBLING));
-    public static final BooleanSetting LISTENBRAINZ_NOW_PLAYING = new BooleanSetting("morphe_music_listenbrainz_now_playing", FALSE, true, parent(LISTENBRAINZ_SCROBBLING));
-    public static final IntegerSetting LISTENBRAINZ_MIN_SONG_DURATION = new IntegerSetting("morphe_music_listenbrainz_min_song_duration", 30, true, parent(LISTENBRAINZ_SCROBBLING));
-    public static final IntegerSetting LISTENBRAINZ_DELAY_PERCENT = new IntegerSetting("morphe_music_listenbrainz_delay_percent", 50, true, parent(LISTENBRAINZ_SCROBBLING));
-    public static final IntegerSetting LISTENBRAINZ_DELAY_SECONDS = new IntegerSetting("morphe_music_listenbrainz_delay_seconds", 180, true, parent(LISTENBRAINZ_SCROBBLING));
     public static final BooleanSetting LASTFM_SCROBBLING = new BooleanSetting("morphe_music_lastfm_enabled", FALSE, true);
-    public static final StringSetting LASTFM_SESSION_KEY = new StringSetting("morphe_music_lastfm_session_key", "", false, parent(LASTFM_SCROBBLING));
+    public static final StringSetting LASTFM_SESSION_KEY = new StringSetting("morphe_music_lastfm_session_key", "", ImportExport.INCLUDE_SENSITIVE, parent(LASTFM_SCROBBLING));
     public static final StringSetting LASTFM_USERNAME = new StringSetting("morphe_music_lastfm_username", "", false, parent(LASTFM_SCROBBLING));
-    public static final BooleanSetting LASTFM_NOW_PLAYING = new BooleanSetting("morphe_music_lastfm_now_playing", FALSE, true, parent(LASTFM_SCROBBLING));
     public static final BooleanSetting LASTFM_LOVE_ON_LIKE = new BooleanSetting("morphe_music_lastfm_love_on_like", FALSE, true, parent(LASTFM_SCROBBLING));
-    public static final IntegerSetting LASTFM_MIN_SONG_DURATION = new IntegerSetting("morphe_music_lastfm_min_song_duration", 30, true, parent(LASTFM_SCROBBLING));
-    public static final IntegerSetting LASTFM_DELAY_PERCENT = new IntegerSetting("morphe_music_lastfm_delay_percent", 50, true, parent(LASTFM_SCROBBLING));
-    public static final IntegerSetting LASTFM_DELAY_SECONDS = new IntegerSetting("morphe_music_lastfm_delay_seconds", 180, true, parent(LASTFM_SCROBBLING));
+    public static final BooleanSetting SCROBBLING_NOW_PLAYING = new BooleanSetting("morphe_music_scrobbling_now_playing", FALSE, true, parentsAny(LISTENBRAINZ_SCROBBLING, LASTFM_SCROBBLING));
+    public static final IntegerSetting SCROBBLING_MIN_SONG_DURATION = new IntegerSetting("morphe_music_scrobbling_min_song_duration", 30, true, parentsAny(LISTENBRAINZ_SCROBBLING, LASTFM_SCROBBLING));
+    public static final IntegerSetting SCROBBLING_DELAY_PERCENT = new IntegerSetting("morphe_music_scrobbling_delay_percent", 50, true, parentsAny(LISTENBRAINZ_SCROBBLING, LASTFM_SCROBBLING));
+    public static final IntegerSetting SCROBBLING_DELAY_SECONDS = new IntegerSetting("morphe_music_scrobbling_delay_seconds", 180, true, parentsAny(LISTENBRAINZ_SCROBBLING, LASTFM_SCROBBLING));
     public static final BooleanSetting SCROBBLING_METADATA_CLEANUP = new BooleanSetting("morphe_music_scrobbling_metadata_cleanup", TRUE, true, parentsAny(LISTENBRAINZ_SCROBBLING, LASTFM_SCROBBLING));
     public static final StringSetting SCROBBLING_CUSTOM_REGEX = new StringSetting("morphe_music_scrobbling_custom_regex", "", true, parentsAll(parent(SCROBBLING_METADATA_CLEANUP), parentsAny(LISTENBRAINZ_SCROBBLING, LASTFM_SCROBBLING)));
     public static final BooleanSetting SCROBBLING_PARSE_TITLE = new BooleanSetting("morphe_music_scrobbling_parse_title", FALSE, true, parentsAny(LISTENBRAINZ_SCROBBLING, LASTFM_SCROBBLING));
@@ -588,11 +649,12 @@ public class Settings extends SharedYouTubeSettings {
     // SponsorBlock
     public static final BooleanSetting SB_ENABLED = new BooleanSetting("morphe_sb_enabled", TRUE);
     public static final BooleanSetting SB_TOAST_ON_SKIP = new BooleanSetting("morphe_sb_toast_on_skip", TRUE, parent(SB_ENABLED));
+    public static final EnumSetting<SponsorBlockDuration> SB_TOAST_ON_SKIP_DURATION = new EnumSetting<>("morphe_sb_toast_on_skip_duration", SponsorBlockDuration.FOUR_SECONDS, parentsAll(SB_ENABLED, SB_TOAST_ON_SKIP));
     public static final BooleanSetting SB_TOAST_ON_CONNECTION_ERROR = new BooleanSetting("morphe_sb_toast_on_connection_error", TRUE, parent(SB_ENABLED));
     public static final BooleanSetting SB_OFFLINE_SEGMENTS = new BooleanSetting("morphe_sb_offline_segments", TRUE, parent(SB_ENABLED));
     public static final StringSetting SB_API_URL = new StringSetting("morphe_sb_api_url", "https://sponsor.ajay.app", parent(SB_ENABLED));
-    /** Generated on the first segment submission. Not shown in the settings. */
-    public static final StringSetting SB_PRIVATE_USER_ID = new StringSetting("morphe_sb_private_user_id_Do_Not_Share", "");
+    /** Generated on the first segment submission. Not shown in the settings. Has a separate import/export warning specific to SB. */
+    public static final StringSetting SB_PRIVATE_USER_ID = new StringSetting("morphe_sb_private_user_id_Do_Not_Share", "", false, ImportExport.INCLUDE);
     public static final StringSetting SB_CATEGORY_SPONSOR = new StringSetting("morphe_sb_sponsor", SKIP_AUTOMATICALLY.morpheKeyValue, parent(SB_ENABLED));
     public static final StringSetting SB_CATEGORY_SPONSOR_COLOR = new StringSetting("morphe_sb_sponsor_color", "#FF00D400", parent(SB_ENABLED));
     public static final StringSetting SB_CATEGORY_SELF_PROMO = new StringSetting("morphe_sb_selfpromo", SKIP_AUTOMATICALLY.morpheKeyValue, parent(SB_ENABLED));
@@ -625,59 +687,70 @@ public class Settings extends SharedYouTubeSettings {
     public static final BooleanSetting SMART_DOWNLOADS_LIKE_BOOST = new BooleanSetting("morphe_music_smart_downloads_like_boost", TRUE, parent(SMART_DOWNLOADS));
     public static final BooleanSetting SMART_DOWNLOADS_BATTERY_GUARD = new BooleanSetting("morphe_music_smart_downloads_battery_guard", TRUE, parent(SMART_DOWNLOADS));
 
+    // Ask Music
+    public static final BooleanSetting ASK_MUSIC_ENABLED = new BooleanSetting("morphe_music_ask_music_enabled", FALSE, true);
+    public static final IntegerSetting ASK_MUSIC_TRACK_COUNT = new IntegerSetting("morphe_music_ask_music_track_count", 15, parent(ASK_MUSIC_ENABLED));
+    public static final StringSetting ASK_MUSIC_YOUTUBE_TOKEN = new StringSetting("morphe_music_ask_music_youtube_token", "", ImportExport.INCLUDE_SENSITIVE, parent(ASK_MUSIC_ENABLED));
+    public static final StringSetting ASK_MUSIC_YOUTUBE_PRIVACY = new StringSetting("morphe_music_ask_music_youtube_privacy", "private", parent(ASK_MUSIC_ENABLED));
+
     // Video
     public static final BooleanSetting VIDEO_EFFECT_MENU = new BooleanSetting("morphe_music_video_effect_menu", TRUE);
     public static final BooleanSetting MODERN_VIDEO_QUALITY_MENU = new BooleanSetting("morphe_music_modern_video_quality_menu", TRUE);
     public static final BooleanSetting REMEMBER_VIDEO_QUALITY_LAST_SELECTED_TOAST = new BooleanSetting("morphe_remember_video_quality_last_selected_toast", TRUE, false, parent(REMEMBER_VIDEO_QUALITY_LAST_SELECTED));
 
     // Migration
-    private static final BooleanSetting DOWNLOAD_BUTTON_OVERRIDE_MIGRATED = new BooleanSetting("morphe_download_button_override_migrated", FALSE, false, false);
+    private static final BooleanSetting DOWNLOAD_BUTTON_OVERRIDE_MIGRATED = new BooleanSetting("morphe_download_button_override_migrated", FALSE, false, ImportExport.EXCLUDE);
+    private static final BooleanSetting DEPRECATED_SHOW_NAVIGATION_BAR_SETTINGS_BUTTON = new BooleanSetting("morphe_music_show_navigation_bar_settings_button", FALSE);
+    private static final BooleanSetting DEPRECATED_SHOW_NAVIGATION_BAR_SETTINGS_BUTTON_TYPE = new BooleanSetting("morphe_music_show_navigation_bar_settings_button_type", FALSE);
+    private static final BooleanSetting DEPRECATED_SHOW_TOOLBAR_SETTINGS_BUTTON = new BooleanSetting("morphe_music_show_toolbar_settings_button", FALSE);
+    private static final BooleanSetting DEPRECATED_SHOW_TOOLBAR_SETTINGS_BUTTON_TYPE = new BooleanSetting("morphe_music_show_toolbar_settings_button_type", FALSE);
+    private static final BooleanSetting DEPRECATED_CHANGE_MINIPLAYER_COLOR = new BooleanSetting("morphe_music_change_miniplayer_color", FALSE);
+    private static final BooleanSetting DEPRECATED_CUSTOM_MINIPLAYER_COLOR = new BooleanSetting("morphe_music_custom_miniplayer_color", FALSE);
+    private static final BooleanSetting DEPRECATED_SHOW_UPLOAD_DATE = new BooleanSetting("morphe_music_show_upload_date", FALSE);
+    private static final BooleanSetting DEPRECATED_SHOW_UPLOAD_DATE_EXACT = new BooleanSetting("morphe_music_show_upload_date_exact", FALSE);
+    private static final BooleanSetting DEPRECATED_LYRICS_SPRING_SCROLL = new BooleanSetting("morphe_music_lyrics_spring_scroll", TRUE);
+    private static final BooleanSetting DEPRECATED_LYRICS_RELAX_SCROLL = new BooleanSetting("morphe_music_lyrics_relax_scroll", FALSE);
+    private static final BooleanSetting DEPRECATED_LYRICS_HIDE_PLAYED = new BooleanSetting("morphe_music_lyrics_hide_played", FALSE);
+    private static final BooleanSetting DEPRECATED_LYRICS_HIDE_UNPLAYED = new BooleanSetting("morphe_music_lyrics_hide_unplayed", FALSE);
     private static final BooleanSetting DEPRECATED_EXTERNAL_DOWNLOADER_ACTION_BUTTON = new BooleanSetting("morphe_external_downloader_action_button", FALSE);
-    private static final BooleanSetting DEPRECATED_EXTERNAL_DOWNLOADER_FLYOUT_BUTTON = new BooleanSetting("morphe_external_downloader_flyout_button", FALSE);
     private static final BooleanSetting DEPRECATED_EXTERNAL_DOWNLOADER_FLYOUT_MENU = new BooleanSetting("morphe_external_downloader_flyout_menu", FALSE);
-    private static final BooleanSetting DEPRECATED_HIDE_CATEGORY_BAR = new BooleanSetting("morphe_music_hide_category_bar", FALSE, true);
     private static final BooleanSetting DEPRECATED_HIDE_LIBRARY_NEW_BUTTON = new BooleanSetting("morphe_music_hide_library_new_button", FALSE, true);
     private static final BooleanSetting DEPRECATED_HIDE_NOTIFICATION_BUTTON = new BooleanSetting("morphe_music_hide_notification_button", FALSE, true);
     private static final BooleanSetting DEPRECATED_MUSIC_IN_APP_DOWNLOADS = new BooleanSetting("morphe_music_in_app_downloads", FALSE);
-    private static final BooleanSetting DEPRECATED_PERMANENT_REPEAT = new BooleanSetting("morphe_music_permanent_repeat", FALSE, true);
+    private static final BooleanSetting DEPRECATED_SONOS_CAST = new BooleanSetting("morphe_music_sonos_cast", FALSE, true);
+    private static final BooleanSetting DEPRECATED_LYRICS_DYNAMIC_BACKGROUND = new BooleanSetting("morphe_music_lyrics_dynamic_background", TRUE, false);
+    private static final BooleanSetting DEPRECATED_LYRICS_FULLSCREEN_DYNAMIC_BACKGROUND = new BooleanSetting("morphe_music_lyrics_fullscreen_dynamic_background", TRUE, false);
     private static final BooleanSetting DEPRECATED_LYRICS_DISPLAY_ARTIST_FIRST = new BooleanSetting("morphe_music_lyrics_display_artist_first", FALSE, false);
     private static final BooleanSetting DEPRECATED_LYRICS_USE_AI_TRANSLATION = new BooleanSetting("morphe_music_lyrics_use_ai_translation", FALSE, false);
     private static final BooleanSetting DEPRECATED_LYRICS_USE_AI_ROMANIZATION = new BooleanSetting("morphe_music_lyrics_use_ai_romanization", FALSE, false);
     private static final BooleanSetting DEPRECATED_LYRICS_LOCAL_ROMANIZATION = new BooleanSetting("morphe_music_lyrics_local_romanization", FALSE, false);
     private static final BooleanSetting DEPRECATED_LYRICS_FORCE_CENTER = new BooleanSetting("morphe_music_lyrics_force_center", FALSE, false);
     private static final BooleanSetting DEPRECATED_LYRICS_DUET_OPPOSITE_SIDE = new BooleanSetting("morphe_music_lyrics_duet_opposite_side", TRUE, false);
+    private static final IntegerSetting DEPRECATED_PLAYBACK_SPEED = new IntegerSetting("morphe_music_playback_speed", 100);
     private static final StringSetting DEPRECATED_LYRICS_COPY_BUTTON_MODE = new StringSetting("morphe_music_lyrics_copy_button_mode", "copy", false);
     private static final BooleanSetting DEPRECATED_LYRICS_WORD_SMOOTH_SWEEP = new BooleanSetting("morphe_music_lyrics_word_smooth_sweep", TRUE, false);
+    private static final BooleanSetting DEPRECATED_LYRICS_COLOROS_LOCKSCREEN = new BooleanSetting("morphe_music_lyrics_coloros_lockscreen", TRUE, false);
+    private static final BooleanSetting DEPRECATED_LISTENBRAINZ_NOW_PLAYING = new BooleanSetting("morphe_music_listenbrainz_now_playing", FALSE);
+    private static final IntegerSetting DEPRECATED_LISTENBRAINZ_MIN_SONG_DURATION = new IntegerSetting("morphe_music_listenbrainz_min_song_duration", 30);
+    private static final IntegerSetting DEPRECATED_LISTENBRAINZ_DELAY_PERCENT = new IntegerSetting("morphe_music_listenbrainz_delay_percent", 50);
+    private static final IntegerSetting DEPRECATED_LISTENBRAINZ_DELAY_SECONDS = new IntegerSetting("morphe_music_listenbrainz_delay_seconds", 180);
+    private static final BooleanSetting DEPRECATED_LASTFM_NOW_PLAYING = new BooleanSetting("morphe_music_lastfm_now_playing", FALSE);
+    private static final IntegerSetting DEPRECATED_LASTFM_MIN_SONG_DURATION = new IntegerSetting("morphe_music_lastfm_min_song_duration", 30);
+    private static final IntegerSetting DEPRECATED_LASTFM_DELAY_PERCENT = new IntegerSetting("morphe_music_lastfm_delay_percent", 50);
+    private static final IntegerSetting DEPRECATED_LASTFM_DELAY_SECONDS = new IntegerSetting("morphe_music_lastfm_delay_seconds", 180);
 
     public static final BooleanSetting CROSSFADE_CAST_DISCLAIMER = new BooleanSetting("morphe_music_crossfade_cast_disclaimer", TRUE);
-    public static final BooleanSetting CROSSFADE_ON_SEEK = new BooleanSetting("morphe_music_crossfade_on_seek", TRUE, parentsAll(CROSSFADE_AVAILABILITY, parent(CROSSFADE_ENABLED)));
+    public static final BooleanSetting CROSSFADE_ON_SEEK = new BooleanSetting("morphe_music_crossfade_on_seek", TRUE, parent(CROSSFADE_ENABLED));
     public static final BooleanSetting CROSSFADE_PAUSE_FADE = new BooleanSetting("morphe_music_crossfade_pause_fade", FALSE);
     public static final BooleanSetting CROSSFADE_RESUME_FADE = new BooleanSetting("morphe_music_crossfade_resume_fade", FALSE);
-    public static final BooleanSetting DISCORD_RPC_ENABLED = new BooleanSetting("morphe_music_discord_rpc_enabled", FALSE, true);
-    public static final StringSetting DISCORD_RPC_DETAILS_TEMPLATE = new StringSetting("morphe_music_discord_rpc_details_template", "{song.name}", false, parent(DISCORD_RPC_ENABLED));
-    public static final BooleanSetting DISCORD_RPC_HIDE_WHEN_PAUSED = new BooleanSetting("morphe_music_discord_rpc_hide_when_paused", TRUE, false, parent(DISCORD_RPC_ENABLED));
     public static final BooleanSetting DISCORD_RPC_METADATA_CLEANUP = new BooleanSetting("morphe_music_discord_rpc_metadata_cleanup", TRUE, false, parent(DISCORD_RPC_ENABLED));
-    public static final BooleanSetting DISCORD_RPC_SHOW_ALBUM = new BooleanSetting("morphe_music_discord_rpc_show_album", FALSE, false, parent(DISCORD_RPC_ENABLED));
-    public static final BooleanSetting DISCORD_RPC_SHOW_BUTTONS = new BooleanSetting("morphe_music_discord_rpc_show_buttons", TRUE, false, parent(DISCORD_RPC_ENABLED));
-    public static final StringSetting DISCORD_RPC_BUTTON_LABEL = new StringSetting("morphe_music_discord_rpc_button_label", "Listen on YouTube Music", false, parentsAll(DISCORD_RPC_ENABLED, DISCORD_RPC_SHOW_BUTTONS));
-    public static final BooleanSetting DISCORD_RPC_SHOW_TIMESTAMPS = new BooleanSetting("morphe_music_discord_rpc_show_timestamps", TRUE, false, parent(DISCORD_RPC_ENABLED));
-    public static final StringSetting DISCORD_RPC_STATE_TEMPLATE = new StringSetting("morphe_music_discord_rpc_state_template", "{artist.name}", false, parent(DISCORD_RPC_ENABLED));
-    public static final StringSetting DISCORD_RPC_ACCESS_TOKEN = new StringSetting("morphe_music_discord_rpc_access_token", "", false, false);
-    public static final StringSetting DISCORD_RPC_REFRESH_TOKEN = new StringSetting("morphe_music_discord_rpc_refresh_token", "", false, false);
-    public static final LongSetting DISCORD_RPC_TOKEN_EXPIRY = new LongSetting("morphe_music_discord_rpc_token_expiry", 0L, false, false);
-    public static final StringSetting DISCORD_RPC_USER_NAME = new StringSetting("morphe_music_discord_rpc_user_name", "", false, false);
-    public static final StringSetting DISCORD_RPC_LOGIN_STATE = new StringSetting("morphe_music_discord_rpc_login_state", "", false, false);
-    public static final StringSetting DISCORD_RPC_LOGIN_VERIFIER = new StringSetting("morphe_music_discord_rpc_login_verifier", "", false, false);
 
     public static final EnumSetting<PauseFadeDuration> CROSSFADE_PAUSE_FADE_DURATION = new EnumSetting<>("morphe_music_crossfade_pause_fade_duration", PauseFadeDuration.MILLISECONDS_400, parentsAny(CROSSFADE_PAUSE_FADE, CROSSFADE_RESUME_FADE));
-    public static final EnumSetting<SeekCrossfadeDuration> CROSSFADE_SEEK_DURATION = new EnumSetting<>("morphe_music_crossfade_seek_duration", SeekCrossfadeDuration.MILLISECONDS_500, parentsAll(CROSSFADE_AVAILABILITY, parent(CROSSFADE_ENABLED), parent(CROSSFADE_ON_SEEK)));
-    public static final EnumSetting<ActivityName> DISCORD_RPC_ACTIVITY_NAME = new EnumSetting<>("morphe_music_discord_rpc_activity_name", ActivityName.YT_MUSIC_MORPHE, false, parent(DISCORD_RPC_ENABLED));
+    public static final EnumSetting<SeekCrossfadeDuration> CROSSFADE_SEEK_DURATION = new EnumSetting<>("morphe_music_crossfade_seek_duration", SeekCrossfadeDuration.MILLISECONDS_500, parentsAll(CROSSFADE_ENABLED, CROSSFADE_ON_SEEK));
     static {
         migrateOldSettingToNew(DEPRECATED_HIDE_LIBRARY_NEW_BUTTON, HIDE_NEW_BUTTON);
         migrateOldSettingToNew(DEPRECATED_HIDE_NOTIFICATION_BUTTON, HIDE_ACTIVITY_BUTTON);
-        migrateOldSettingToNew(DEPRECATED_EXTERNAL_DOWNLOADER_FLYOUT_BUTTON, DEPRECATED_EXTERNAL_DOWNLOADER_FLYOUT_MENU);
-        migrateOldSettingToNew(DEPRECATED_HIDE_CATEGORY_BAR, HIDE_FILTER_BAR);
-        migrateOldSettingToNew(DEPRECATED_PERMANENT_REPEAT, REMEMBER_REPEAT_STATE);
+        migrateOldSettingToNew(DEPRECATED_SONOS_CAST, CASTING);
         migrateInAppDownloadsToDownloadMode();
         migrateDownloadButtonOverride();
         migrateLyricsArtistFirstToTrackFormat();
@@ -685,8 +758,24 @@ public class Settings extends SharedYouTubeSettings {
         migrateLyricsProviderSwitches();
         migrateLyricsProviderRename();
         migrateLyricsAlignment();
+        migrateLyricsDynamicBackground(DEPRECATED_LYRICS_DYNAMIC_BACKGROUND, LYRICS_PANEL_BG_MODE);
+        migrateLyricsDynamicBackground(DEPRECATED_LYRICS_FULLSCREEN_DYNAMIC_BACKGROUND, LYRICS_FULLSCREEN_BG_MODE);
+        migrateLyricsWhiteText(LYRICS_TEXT_COLOR_SLOT);
+        migrateLyricsWhiteText(LYRICS_FULLSCREEN_TEXT_COLOR_SLOT);
         migrateLyricsCopyButtonMode();
         migrateWordAnimation();
+        migrateOldSettingToNew(DEPRECATED_LYRICS_COLOROS_LOCKSCREEN, LYRICS_LYRICINFO_LOCKSCREEN);
+        migratePlaybackSpeed();
+        migrateSwitchesToLists();
+        // Each service had its own copy. ListenBrainz is migrated last, so its values win.
+        migrateOldSettingToNew(DEPRECATED_LASTFM_NOW_PLAYING, SCROBBLING_NOW_PLAYING);
+        migrateOldSettingToNew(DEPRECATED_LASTFM_MIN_SONG_DURATION, SCROBBLING_MIN_SONG_DURATION);
+        migrateOldSettingToNew(DEPRECATED_LASTFM_DELAY_PERCENT, SCROBBLING_DELAY_PERCENT);
+        migrateOldSettingToNew(DEPRECATED_LASTFM_DELAY_SECONDS, SCROBBLING_DELAY_SECONDS);
+        migrateOldSettingToNew(DEPRECATED_LISTENBRAINZ_NOW_PLAYING, SCROBBLING_NOW_PLAYING);
+        migrateOldSettingToNew(DEPRECATED_LISTENBRAINZ_MIN_SONG_DURATION, SCROBBLING_MIN_SONG_DURATION);
+        migrateOldSettingToNew(DEPRECATED_LISTENBRAINZ_DELAY_PERCENT, SCROBBLING_DELAY_PERCENT);
+        migrateOldSettingToNew(DEPRECATED_LISTENBRAINZ_DELAY_SECONDS, SCROBBLING_DELAY_SECONDS);
     }
 
     static {
@@ -696,17 +785,11 @@ public class Settings extends SharedYouTubeSettings {
             SPOOF_APP_VERSION_TARGET.resetToDefault();
         }
 
-        SeekBarPreference.register(new SeekBarConfig(LISTENBRAINZ_MIN_SONG_DURATION,
+        SeekBarPreference.register(new SeekBarConfig(SCROBBLING_MIN_SONG_DURATION,
                 10, 60, 5, "s"));
-        SeekBarPreference.register(new SeekBarConfig(LISTENBRAINZ_DELAY_PERCENT,
+        SeekBarPreference.register(new SeekBarConfig(SCROBBLING_DELAY_PERCENT,
                 30, 95, 5, "%"));
-        SeekBarPreference.register(new SeekBarConfig(LISTENBRAINZ_DELAY_SECONDS,
-                30, 360, 10, "s"));
-        SeekBarPreference.register(new SeekBarConfig(LASTFM_MIN_SONG_DURATION,
-                10, 60, 5, "s"));
-        SeekBarPreference.register(new SeekBarConfig(LASTFM_DELAY_PERCENT,
-                30, 95, 5, "%"));
-        SeekBarPreference.register(new SeekBarConfig(LASTFM_DELAY_SECONDS,
+        SeekBarPreference.register(new SeekBarConfig(SCROBBLING_DELAY_SECONDS,
                 30, 360, 10, "s"));
         SeekBarPreference.register(new SeekBarConfig(SMART_DOWNLOADS_MAX_SONGS,
                 SmartDownloadsManager.MIN_MAX_SONGS, 1000, 10, ""));
@@ -740,17 +823,57 @@ public class Settings extends SharedYouTubeSettings {
                 4, 14, 1, "dp"));
         SeekBarPreference.register(new SeekBarConfig(LYRICS_TEXT_SIZE,
                 18, 36, 2, "sp"));
+        SeekBarPreference.register(new SeekBarConfig(LYRICS_FULLSCREEN_TEXT_SIZE,
+                18, 36, 2, "sp"));
         SeekBarPreference.register(new SeekBarConfig(LYRICS_OFFSET_MS,
                 -2000, 2000, 100, "ms"));
         SeekBarPreference.register(new SeekBarConfig(LYRICS_MINI_NEXT_OFFSET_MS,
                 -2000, 2000, 100, "ms"));
         SeekBarPreference.register(new SeekBarConfig(ARTWORK_BACKGROUND_BRIGHTNESS,
                 5, 100, 5, "%"));
-        SeekBarPreference.register(new SeekBarConfig(PLAYBACK_SPEED,
-                25, 300, 5, "%"));
+        SeekBarPreference.register(new SeekBarConfig(ASK_MUSIC_TRACK_COUNT,
+                5, 30, 1, ""));
 
         // Must run before any code reads a SegmentCategory setting.
         MusicSponsorBlockConfig.install();
+    }
+
+    /**
+     * Switches that excluded each other, or only worked together, were merged into lists.
+     */
+    private static void migrateSwitchesToLists() {
+        migrateSwitchesToList(DEPRECATED_CHANGE_MINIPLAYER_COLOR, DEPRECATED_CUSTOM_MINIPLAYER_COLOR,
+                MINIPLAYER_COLOR, ChangeMiniplayerColorPatch.COLOR_MATCH_PLAYER, null, ColorListPreference.CUSTOM_COLOR);
+        migrateSwitchesToList(DEPRECATED_SHOW_UPLOAD_DATE, DEPRECATED_SHOW_UPLOAD_DATE_EXACT,
+                UPLOAD_DATE, UploadDateFormat.RELATIVE, null, UploadDateFormat.EXACT);
+        migrateSwitchesToList(DEPRECATED_LYRICS_HIDE_PLAYED, DEPRECATED_LYRICS_HIDE_UNPLAYED,
+                LYRICS_HIDDEN_LINES, LyricsHiddenLines.PLAYED, LyricsHiddenLines.UNPLAYED, LyricsHiddenLines.PLAYED_AND_UNPLAYED);
+        migrateSwitchesToList(DEPRECATED_SHOW_NAVIGATION_BAR_SETTINGS_BUTTON, DEPRECATED_SHOW_NAVIGATION_BAR_SETTINGS_BUTTON_TYPE,
+                NAVIGATION_BAR_SETTINGS_BUTTON, SettingsButtonMode.APP_SETTINGS, null, SettingsButtonMode.MORPHE_SETTINGS);
+        migrateSwitchesToList(DEPRECATED_SHOW_TOOLBAR_SETTINGS_BUTTON, DEPRECATED_SHOW_TOOLBAR_SETTINGS_BUTTON_TYPE,
+                TOOLBAR_SETTINGS_BUTTON, SettingsButtonMode.APP_SETTINGS, null, SettingsButtonMode.MORPHE_SETTINGS);
+
+        // Spring scrolling was on by default.
+        if (!DEPRECATED_LYRICS_SPRING_SCROLL.get()) {
+            LYRICS_SCROLL_ANIMATION.save(LyricsScrollAnimation.SIMPLE);
+        } else if (DEPRECATED_LYRICS_RELAX_SCROLL.get()) {
+            LYRICS_SCROLL_ANIMATION.save(LyricsScrollAnimation.RELAXED);
+        }
+        DEPRECATED_LYRICS_SPRING_SCROLL.resetToDefault();
+        DEPRECATED_LYRICS_RELAX_SCROLL.resetToDefault();
+    }
+
+    /**
+     * The playback speed percent was replaced with a speed factor.
+     */
+    private static void migratePlaybackSpeed() {
+        if (DEPRECATED_PLAYBACK_SPEED.isSetToDefault()) {
+            return;
+        }
+        if (PLAYBACK_SPEED.isSetToDefault()) {
+            PLAYBACK_SPEED.save(DEPRECATED_PLAYBACK_SPEED.get() / 100f);
+        }
+        DEPRECATED_PLAYBACK_SPEED.resetToDefault();
     }
 
     /**
@@ -765,6 +888,21 @@ public class Settings extends SharedYouTubeSettings {
             DOWNLOAD_MODE.save(DownloadMode.IN_APP);
         }
         DEPRECATED_MUSIC_IN_APP_DOWNLOADS.resetToDefault();
+    }
+
+    /** The dynamic background switch, which only the blur style used, became a style of its own. */
+    private static void migrateLyricsDynamicBackground(BooleanSetting dynamicBackground, StringSetting style) {
+        if (!dynamicBackground.get() && style.isSetToDefault()) {
+            style.save(LYRICS_BG_DEFAULT);
+        }
+        dynamicBackground.resetToDefault();
+    }
+
+    /** The white preset looks like the default text color, and is not in the list of colors. */
+    private static void migrateLyricsWhiteText(IntegerSetting slot) {
+        if (slot.get() == LyricsBackgroundStyle.WHITE_TEXT_PRESET_SLOT) {
+            slot.resetToDefault();
+        }
     }
 
     /** The artist first switch was replaced with the track label format. */
@@ -784,7 +922,7 @@ public class Settings extends SharedYouTubeSettings {
         if (LYRICS_QUICKLRC_ENABLED.isSetToDefault()) {
             return;
         }
-        final String key = LYRICS_TRANSCRIBE_KEY.get();
+        String key = LYRICS_TRANSCRIBE_KEY.get();
         if (key != null && !key.trim().isEmpty()) {
             LYRICS_QUICKLRC_ENABLED.save(true);
         }
@@ -828,11 +966,11 @@ public class Settings extends SharedYouTubeSettings {
         if (LYRICS_SOURCE.isSetToDefault()) {
             return;
         }
-        final String order = LYRICS_SOURCE.get();
-        if (order == null || (!order.contains("BiniLyrics") && !order.contains("RMM"))) {
+        String order = LYRICS_SOURCE.get();
+        if (!order.contains("BiniLyrics") && !order.contains("RMM")) {
             return;
         }
-        final String migrated = order.replace("BiniLyrics", "LyricsPlus")
+        String migrated = order.replace("BiniLyrics", "LyricsPlus")
                 .replace("RMM", "SpicyLyrics");
         if (migrated.equals(DEFAULT_LYRICS_ORDER)) {
             LYRICS_SOURCE.resetToDefault();

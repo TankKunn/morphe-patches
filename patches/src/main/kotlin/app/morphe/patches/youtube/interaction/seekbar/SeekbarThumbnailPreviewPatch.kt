@@ -47,7 +47,7 @@ val seekbarThumbnailPreviewPatch = patch(
 
     execute {
         PreferenceScreen.SEEKBAR.addPreferences(
-            SwitchPreference("morphe_seekbar_thumbnail_preview")
+            SwitchPreference("morphe_seekbar_thumbnail_preview", summary = true)
         )
 
         val updatePointMethodRef = SeekbarUpdatePointFingerprint.instructionMatches[1]
@@ -108,7 +108,7 @@ val seekbarThumbnailPreviewPatch = patch(
 
         SeekbarOnDrawFingerprint.method.addInstruction(
             0,
-            "invoke-static/range { p0 .. p0 }, $EXTENSION_CLASS->" +
+            "invoke-static { p0 }, $EXTENSION_CLASS->" +
                     "setSeekbarRectangle(Landroid/view/View;)V"
         )
 

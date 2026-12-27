@@ -17,16 +17,15 @@ import org.junit.Before;
 import org.junit.BeforeClass;
 import org.junit.Test;
 
-import java.lang.reflect.Field;
 import java.util.List;
 import java.util.Set;
 
 import app.morphe.extension.music.patches.CrossfadePatch.FadeCurve;
-import app.morphe.extension.music.patches.sonos.SonosCastPatch;
+import app.morphe.extension.music.patches.casting.CastingPatch;
 import app.morphe.extension.music.settings.Settings;
 
 /**
- * Crossfade behaviour outside the pause fade: repeat-one restarts, skips that must not
+ * Crossfade behavior outside the pause fade: repeat-one restarts, skips that must not
  * crossfade, how it gives way to other patches, the casting disclaimer, the fade curves, and
  * which pauses count as asked for.
  */
@@ -41,9 +40,7 @@ public class CrossfadeBehaviorTest {
     public void setUp() {
         resetState();
         setSettings(true, true);
-        Settings.SONOS_CAST.save(false);
-        Settings.AB_LOOP.save(false);
-        setLoopRange(-1, -1);
+        Settings.CASTING.save(false);
     }
 
     // region Repeat-one
@@ -114,10 +111,10 @@ public class CrossfadeBehaviorTest {
     }
 
     @Test
-    public void sonosCastCountsAsCastingOnlyWhenOnAndConnected() {
-        assertFalse(SonosCastPatch.isStreamingToSpeaker());
-        Settings.SONOS_CAST.save(true);
-        assertFalse("Not connected to a speaker", SonosCastPatch.isStreamingToSpeaker());
+    public void castingCountsAsCastingOnlyWhenOnAndConnected() {
+        assertFalse(CastingPatch.isStreamingToSpeaker());
+        Settings.CASTING.save(true);
+        assertFalse("Not connected to a speaker", CastingPatch.isStreamingToSpeaker());
         assertFalse("So crossfade is not treated as casting",
                 (boolean) call("isAudioRoutedToCast", new Class<?>[0]));
     }
@@ -141,21 +138,21 @@ public class CrossfadeBehaviorTest {
 
         assertEquals(1, button.clicks);
         assertTrue("The repeated click skips the disclaimer", button.bypassDuringClick);
-        assertFalse("Sonos opens its speaker sheet for a plain click", button.sonosOpeningDuringClick);
+        assertFalse("Casting opens its speaker sheet for a plain click", button.castingOpeningDuringClick);
         assertFalse("Bypass cleared afterwards", (boolean) get("castDisclaimerBypass"));
     }
 
     @Test
-    public void clickFromTheSonosSheetGoesBackThroughItsCastDialogPath() {
+    public void clickFromTheSpeakerSheetGoesBackThroughItsCastDialogPath() {
         CountingButton button = new CountingButton();
 
         CrossfadePatch.continueToCastDialog(button, true);
 
         assertEquals(1, button.clicks);
         assertTrue(button.bypassDuringClick);
-        // Otherwise Sonos Cast shows its speaker sheet again, and the Cast dialog never opens.
-        assertTrue("Sonos lets the click open the Cast dialog", button.sonosOpeningDuringClick);
-        assertFalse(SonosCastPatch.isOpeningCastDialog());
+        // Otherwise the Casting patch shows its speaker sheet again, and the Cast dialog never opens.
+        assertTrue("Casting lets the click open the Cast dialog", button.castingOpeningDuringClick);
+        assertFalse(CastingPatch.isOpeningCastDialog());
     }
 
     @Test
@@ -171,7 +168,7 @@ public class CrossfadeBehaviorTest {
     private static final class CountingButton extends View {
         int clicks;
         boolean bypassDuringClick;
-        boolean sonosOpeningDuringClick;
+        boolean castingOpeningDuringClick;
 
         CountingButton() {
             super(null);
@@ -181,7 +178,7 @@ public class CrossfadeBehaviorTest {
         public boolean performClick() {
             clicks++;
             bypassDuringClick = (boolean) get("castDisclaimerBypass");
-            sonosOpeningDuringClick = SonosCastPatch.isOpeningCastDialog();
+            castingOpeningDuringClick = CastingPatch.isOpeningCastDialog();
             return true;
         }
     }
@@ -308,19 +305,6 @@ public class CrossfadeBehaviorTest {
 
     // endregion
 
-    private static void setLoopRange(long start, long end) {
-        try {
-            Field startField = LoopVideoPatch.class.getDeclaredField("rangeStartMs");
-            Field endField = LoopVideoPatch.class.getDeclaredField("rangeEndMs");
-            startField.setAccessible(true);
-            endField.setAccessible(true);
-            startField.set(null, start);
-            endField.set(null, end);
-        } catch (ReflectiveOperationException e) {
-            throw new AssertionError(e);
-        }
-    }
-
     // region Next track load
 
     private static boolean idleLoadFailed(long nowMs) {
@@ -347,6 +331,19 @@ public class CrossfadeBehaviorTest {
         assertFalse(idleLoadFailed(4_300));
         assertFalse(idleLoadFailed(6_200));
         assertTrue(idleLoadFailed(6_300));
+    }
+
+    @Test
+    public void requestedSongIsNotTakenForADismissedQueue() {
+        // On a slow network the load came 5.3 s after the request.
+        CrossfadePatch.onPlayerRequest("video");
+        assertFalse(idleLoadFailed(1_000));
+        assertFalse(idleLoadFailed(6_300));
+
+        // The next skip waits for a request of its own.
+        call("awaitNextLoad", new Class<?>[]{});
+        assertFalse(idleLoadFailed(7_000));
+        assertTrue(idleLoadFailed(9_000));
     }
 
     @Test

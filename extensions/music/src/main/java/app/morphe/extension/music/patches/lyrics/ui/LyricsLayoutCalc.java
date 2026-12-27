@@ -25,7 +25,7 @@ final class LyricsLayoutCalc {
     }
 
     static int duetSideInsetPx(int widthPx, int minPx) {
-        return Math.max(minPx, (int) (widthPx * 0.18f));
+        return Math.max(minPx, (int) (widthPx * 0.09f));
     }
 
     static int contentWidthPx(int viewWidthPx, int paddingLeftPx, int paddingRightPx) {
@@ -97,7 +97,7 @@ final class LyricsLayoutCalc {
             if (isSecFlags[i] && prevMainIdx >= 0) {
                 continue;
             }
-            final LyricsLine line = lines.get(i);
+            LyricsLine line = lines.get(i);
             final int prevIdx = prevMainIdx;
             prevMainIdx = i;
             final long currentStart = line.startTimeMs();
@@ -112,7 +112,7 @@ final class LyricsLayoutCalc {
                 }
                 gapStart = 0;
             } else {
-                final LyricsLine prevLine = lines.get(prevIdx);
+                LyricsLine prevLine = lines.get(prevIdx);
                 final long prevStart = prevLine.startTimeMs();
                 if (prevStart == LyricsLine.NO_TIME) {
                     continue;

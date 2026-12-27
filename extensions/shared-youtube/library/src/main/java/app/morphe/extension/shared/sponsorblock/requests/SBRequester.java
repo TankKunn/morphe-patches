@@ -18,7 +18,6 @@ import static app.morphe.extension.shared.requests.Requester.HTTP_STATUS_CODE_NO
 import static app.morphe.extension.shared.requests.Requester.HTTP_STATUS_CODE_SUCCESS;
 import static app.morphe.extension.shared.requests.Requester.HTTP_STATUS_CODE_TOO_MANY_REQUESTS;
 
-import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 
 import org.json.JSONArray;
@@ -40,6 +39,7 @@ import app.morphe.extension.shared.requests.Route;
 import app.morphe.extension.shared.settings.BooleanSetting;
 import app.morphe.extension.shared.settings.FloatSetting;
 import app.morphe.extension.shared.settings.LongSetting;
+import app.morphe.extension.shared.sponsorblock.SegmentPlaybackController;
 import app.morphe.extension.shared.sponsorblock.SponsorBlockApi;
 import app.morphe.extension.shared.sponsorblock.SponsorBlockApi.SettingsAdapter;
 import app.morphe.extension.shared.sponsorblock.SponsorBlockHelpers;
@@ -92,7 +92,6 @@ public class SBRequester {
         }
     }
 
-    @NonNull
     public static SponsorSegment[] getSegments(String videoId) {
         return getSegments(videoId, null);
     }
@@ -100,7 +99,6 @@ public class SBRequester {
     /**
      * @param chapters If not null, chapters of the video are also fetched and added to this list.
      */
-    @NonNull
     public static SponsorSegment[] getSegments(String videoId, @Nullable List<SponsorChapter> chapters) {
         Utils.verifyOffMainThread();
         List<SponsorSegment> segments = new ArrayList<>();
@@ -299,37 +297,35 @@ public class SBRequester {
         }
     }
 
-    public static void voteForSegmentOnBackgroundThread(SponsorSegment segment, SegmentVote voteOption) {
-        voteOrRequestCategoryChange(segment.UUID, segment, voteOption, null, null);
+    /**
+     * @param uuid UUID of a segment or a chapter.
+     */
+    public static void voteOnBackgroundThread(String uuid, SegmentVote voteOption) {
+        sendVoteOnBackgroundThread(uuid, SBRoutes.VOTE_ON_SEGMENT_QUALITY,
+                String.valueOf(voteOption.apiVoteType),
+                () -> SegmentPlaybackController.onVoted(uuid, voteOption == SegmentVote.DOWNVOTE));
     }
+
     public static void voteToChangeCategoryOnBackgroundThread(SponsorSegment segment, SegmentCategory categoryToVoteFor) {
-        voteOrRequestCategoryChange(segment.UUID, segment, SegmentVote.CATEGORY_CHANGE, categoryToVoteFor, null);
+        sendVoteOnBackgroundThread(segment.UUID, SBRoutes.VOTE_ON_SEGMENT_CATEGORY,
+                categoryToVoteFor.keyValue, null);
     }
+
     /**
      * @param onSuccess Called on the main thread if the vote succeeds.
      */
-    public static void voteForChapterOnBackgroundThread(SponsorChapter chapter, SegmentVote voteOption,
-                                                        @Nullable Runnable onSuccess) {
-        voteOrRequestCategoryChange(chapter.UUID, chapter, voteOption, null, onSuccess);
-    }
-    /**
-     * @param voteTarget The segment or chapter, used only for logging.
-     */
-    private static void voteOrRequestCategoryChange(String segmentUuid, Object voteTarget, SegmentVote voteOption,
-                                                    @Nullable SegmentCategory categoryToVoteFor,
-                                                    @Nullable Runnable onSuccess) {
+    private static void sendVoteOnBackgroundThread(String segmentUuid, Route route, String voteParam,
+                                                   @Nullable Runnable onSuccess) {
         Utils.runOnBackgroundThread(() -> {
             try {
                 String uuid = SponsorBlockHelpers.getOrGenerateSBPrivateUserID();
-                HttpURLConnection connection = (voteOption == SegmentVote.CATEGORY_CHANGE)
-                        ? getConnectionFromRoute(SBRoutes.VOTE_ON_SEGMENT_CATEGORY, uuid, segmentUuid, categoryToVoteFor.keyValue)
-                        : getConnectionFromRoute(SBRoutes.VOTE_ON_SEGMENT_QUALITY, uuid, segmentUuid, String.valueOf(voteOption.apiVoteType));
+                HttpURLConnection connection = getConnectionFromRoute(route, uuid, segmentUuid, voteParam);
                 final int responseCode = connection.getResponseCode();
 
                 String userMessage;
                 switch (responseCode) {
                     case HTTP_STATUS_CODE_SUCCESS:
-                        Logger.printDebug(() -> "Vote success for: " + voteTarget);
+                        Logger.printDebug(() -> "Vote success for: " + segmentUuid);
                         if (onSuccess != null) {
                             Utils.runOnMainThread(onSuccess);
                         }

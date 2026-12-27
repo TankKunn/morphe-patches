@@ -24,7 +24,6 @@ import android.view.accessibility.AccessibilityNodeInfo;
 import android.view.inputmethod.InputMethodManager;
 import android.widget.BaseAdapter;
 import android.widget.EditText;
-import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ListView;
 import android.widget.TextView;
@@ -32,6 +31,7 @@ import android.widget.TextView;
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 
+import java.text.Collator;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -40,6 +40,7 @@ import java.util.Map;
 import java.util.function.Consumer;
 
 import app.morphe.extension.shared.theme.ThemeUtils;
+import app.morphe.extension.shared.ui.AccessibilityActions;
 import app.morphe.extension.shared.ui.CustomDialog;
 import app.morphe.extension.shared.ui.Dim;
 import app.morphe.extension.shared.ui.DragGrip;
@@ -52,6 +53,13 @@ import app.morphe.extension.shared.ui.DragGrip;
 public final class MultiChoiceDialog {
 
     public record Choice(String value, CharSequence label) {
+        /**
+         * Sorts the choices by their labels, in the alphabet of the language.
+         */
+        public static void sortByLabel(List<Choice> choices, Locale locale) {
+            Collator collator = Collator.getInstance(locale);
+            choices.sort((first, second) -> collator.compare(first.label().toString(), second.label().toString()));
+        }
     }
 
     /**
@@ -63,8 +71,8 @@ public final class MultiChoiceDialog {
     private record Row(Choice choice, boolean picked) {
     }
 
-    private static final int ACTION_MOVE_UP = View.generateViewId();
-    private static final int ACTION_MOVE_DOWN = View.generateViewId();
+    private static final int ACTION_MOVE_UP = AccessibilityActions.FIRST_ID;
+    private static final int ACTION_MOVE_DOWN = AccessibilityActions.FIRST_ID + 1;
 
     public static final class Builder {
         private final Context context;
@@ -154,6 +162,13 @@ public final class MultiChoiceDialog {
         }
 
         /**
+         * Keeps the picked entries in a section of their own, with no limit of how many are picked.
+         */
+        public Builder setOrdered(CharSequence pickedTitle, CharSequence availableTitle, CharSequence emptyMessage) {
+            return setOrdered(Integer.MAX_VALUE, "", pickedTitle, availableTitle, emptyMessage);
+        }
+
+        /**
          * @param text The text of the button that saves, if it does more than save, such as delete.
          */
         public Builder setSaveText(CharSequence text) {
@@ -169,8 +184,13 @@ public final class MultiChoiceDialog {
             return this;
         }
 
+        /** Build without showing so the caller can manage dismissal with its activity. */
+        public CustomDialog build() {
+            return new MultiChoiceDialog(this).customDialog;
+        }
+
         public void show() {
-            new MultiChoiceDialog(this).customDialog.showFullHeight(true);
+            build().showFullHeight(true);
         }
     }
 
@@ -186,8 +206,6 @@ public final class MultiChoiceDialog {
     private final Adapter adapter = new Adapter();
     private final CustomDialog customDialog;
     private final ListView list;
-    @Nullable
-    private final EditText search;
     private String query = "";
 
     private MultiChoiceDialog(Builder builder) {
@@ -222,10 +240,8 @@ public final class MultiChoiceDialog {
             dialog.addContent(view);
         }
 
-        if (builder.searchHint == null) {
-            search = null;
-        } else {
-            search = CustomDialog.createSearchBar(context, builder.searchHint.toString(), text -> {
+        if (builder.searchHint != null) {
+            EditText search = CustomDialog.createSearchBar(context, builder.searchHint.toString(), text -> {
                 query = text.trim().toLowerCase(Locale.ROOT);
                 refresh();
             });
@@ -254,7 +270,7 @@ public final class MultiChoiceDialog {
         view.setPadding(0, Dim.dp4, 0, Dim.dp4);
         view.setClipToPadding(false);
         view.setOverScrollMode(View.OVER_SCROLL_NEVER);
-        view.setBackground(CustomDialog.createRoundedBackground(10, ThemeUtils.getEditTextBackground()));
+        view.setBackground(CustomDialog.createCardBackground());
         view.setAdapter(adapter);
         view.setOnItemClickListener((parent, item, position, id) -> {
             if (rows.get(position) instanceof Row row) toggle(row);
@@ -268,10 +284,11 @@ public final class MultiChoiceDialog {
     }
 
     private void hideKeyboard() {
-        if (search == null) return;
+        // The search box, or a text field of the content above it.
+        if (!(customDialog.getDialog().getCurrentFocus() instanceof EditText field)) return;
         InputMethodManager manager = context.getSystemService(InputMethodManager.class);
-        if (manager != null) manager.hideSoftInputFromWindow(search.getWindowToken(), 0);
-        search.clearFocus();
+        if (manager != null) manager.hideSoftInputFromWindow(field.getWindowToken(), 0);
+        field.clearFocus();
     }
 
     private void toggle(Row row) {
@@ -416,12 +433,7 @@ public final class MultiChoiceDialog {
     }
 
     private LinearLayout createRowView() {
-        LinearLayout row = CustomDialogListPreference.createCheckedListItem(context);
-        TextView text = row.findViewById(CustomDialogListPreference.ID_MORPHE_ITEM_TEXT);
-        text.setTextColor(ThemeUtils.getDialogTextColor());
-        text.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
-        ImageView check = row.findViewById(CustomDialogListPreference.ID_MORPHE_CHECK_ICON);
-        check.setColorFilter(ThemeUtils.getDialogTextColor());
+        LinearLayout row = CustomDialogListPreference.createCheckedListItem(context, ThemeUtils.getDialogTextColor());
         if (builder.ordered) row.addView(createGrip(row));
         return row;
     }
@@ -446,10 +458,7 @@ public final class MultiChoiceDialog {
         view.setTag(row);
         TextView text = view.findViewById(CustomDialogListPreference.ID_MORPHE_ITEM_TEXT);
         text.setText(row.choice().label());
-        view.findViewById(CustomDialogListPreference.ID_MORPHE_CHECK_ICON)
-                .setVisibility(row.picked() ? View.VISIBLE : View.GONE);
-        view.findViewById(CustomDialogListPreference.ID_MORPHE_CHECK_ICON_PLACEHOLDER)
-                .setVisibility(row.picked() ? View.GONE : View.VISIBLE);
+        CustomDialogListPreference.setItemChecked(view, row.picked());
         if (builder.ordered) {
             view.getChildAt(view.getChildCount() - 1).setVisibility(row.picked() ? View.VISIBLE : View.GONE);
         }
@@ -474,12 +483,10 @@ public final class MultiChoiceDialog {
 
             final int index = picked.indexOf(row.choice().value());
             if (index > 0) {
-                info.addAction(new AccessibilityNodeInfo.AccessibilityAction(
-                        ACTION_MOVE_UP, str("morphe_settings_move_up")));
+                AccessibilityActions.add(info, ACTION_MOVE_UP, str("morphe_settings_move_up"));
             }
             if (index + 1 < picked.size()) {
-                info.addAction(new AccessibilityNodeInfo.AccessibilityAction(
-                        ACTION_MOVE_DOWN, str("morphe_settings_move_down")));
+                AccessibilityActions.add(info, ACTION_MOVE_DOWN, str("morphe_settings_move_down"));
             }
         }
 

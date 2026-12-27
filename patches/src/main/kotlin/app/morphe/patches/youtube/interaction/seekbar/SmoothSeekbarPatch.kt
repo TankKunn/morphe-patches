@@ -13,9 +13,9 @@ import app.morphe.patcher.extensions.InstructionExtensions.getInstruction
 import app.morphe.patcher.patch.patch
 import app.morphe.patcher.util.addInstructionsAtControlFlowLabel
 import app.morphe.patcher.util.addPatchInterface
-import app.morphe.patches.shared.misc.settings.preference.SwitchPreference
 import app.morphe.patches.youtube.misc.extension.sharedExtensionPatch
-import app.morphe.patches.youtube.misc.settings.PreferenceScreen
+import app.morphe.patches.youtube.misc.playservice.is_21_30_or_greater
+import app.morphe.patches.youtube.misc.playservice.versionCheckPatch
 import app.morphe.patches.youtube.misc.settings.settingsPatch
 import app.morphe.patches.youtube.shared.Constants.COMPATIBILITY_YOUTUBE
 import app.morphe.patches.youtube.video.information.SeekFingerprint
@@ -29,11 +29,12 @@ private const val EXTENSION_PROGRESS_BAR_INTERFACE =
     $$"Lapp/morphe/extension/youtube/patches/SmoothSeekbarPatch$ProgressBar;"
 
 val smoothSeekbarPatch = patch(
-    description = "Adds an option to move the seekbar progress continuously while the video plays."
+    description = "Moves the seekbar progress continuously while the video plays, unless the animations are forced off."
 ) {
     dependsOn(
         sharedExtensionPatch,
         settingsPatch,
+        versionCheckPatch,
         // The playback time and the seeks of the player.
         videoInformationPatch
     )
@@ -41,10 +42,6 @@ val smoothSeekbarPatch = patch(
     compatibleWith(COMPATIBILITY_YOUTUBE)
 
     execute {
-        PreferenceScreen.SEEKBAR.addPreferences(
-            SwitchPreference("morphe_smooth_seekbar", summary = true)
-        )
-
         // The scale of the seekbar: the played part is drawn at the time played since the time
         // of the last progress update.
         SeekbarProgressScaleFingerprint.let {
@@ -73,7 +70,7 @@ val smoothSeekbarPatch = patch(
         // Seeks of some sources move the played part with a transition.
         SeekFingerprint.method.addInstruction(
             0,
-            "invoke-static/range { p3 .. p3 }, $EXTENSION_CLASS->onSeek(Ljava/lang/Enum;)V"
+            "invoke-static { p3 }, $EXTENSION_CLASS->onSeek(Ljava/lang/Enum;)V"
         )
 
         SeekbarCopyPlayedRectFingerprint.let {
@@ -84,13 +81,44 @@ val smoothSeekbarPatch = patch(
                 val copyIndex = it.instructionMatches.last().index
                 val playedRectRegister = getInstruction<OneRegisterInstruction>(copyIndex).registerA
 
+                // The later index first, so the earlier one is not shifted.
                 addInstruction(
                     copyIndex + 1,
                     "invoke-static { v$seekbarRegister, v$playedRectRegister }, $EXTENSION_CLASS->" +
                             "setPlayedRect(Landroid/view/View;Landroid/graphics/Rect;)V"
                 )
+
+                // The buffered part is drawn from a copy, which moves with a transition,
+                // as the seekbar also limits the thumb to the buffered part it keeps.
+                val bufferedIndex = it.instructionMatches[1].index
+                val bufferedRectRegister = getInstruction<TwoRegisterInstruction>(bufferedIndex).registerA
+                addInstructions(
+                    bufferedIndex,
+                    """
+                        invoke-static { v$seekbarRegister, v$bufferedRectRegister }, $EXTENSION_CLASS->getBufferedRect(Landroid/view/View;Landroid/graphics/Rect;)Landroid/graphics/Rect;
+                        move-result-object v$bufferedRectRegister
+                    """
+                )
             }
         }
+
+        // The pill with the seeked seconds follows the thumb position the seekbar publishes.
+        // It is published on every draw as well, so the pill moves with the drawn thumb.
+        val publishThumbPositionMethod = if (is_21_30_or_greater) {
+            SeekbarPublishThumbPositionFingerprint.let {
+                it.method.apply {
+                    val index = it.instructionMatches.first().index
+                    val instruction = getInstruction<TwoRegisterInstruction>(index)
+                    addInstructions(
+                        index + 1,
+                        """
+                            invoke-static { v${instruction.registerB}, v${instruction.registerA} }, $EXTENSION_CLASS->getPublishedThumbX(Landroid/view/View;I)I
+                            move-result v${instruction.registerA}
+                        """
+                    )
+                }
+            }
+        } else null
 
         // Other patches change the drawing method.
         SeekbarOnDrawThumbXFingerprint.clearMatch()
@@ -106,19 +134,23 @@ val smoothSeekbarPatch = patch(
                 val thumbXIndex = it.instructionMatches[1].index
                 val thumbXInstruction = getInstruction<TwoRegisterInstruction>(thumbXIndex)
                 val thumbXRegister = thumbXInstruction.registerA
+                val publishThumbPosition = publishThumbPositionMethod?.let { publishMethod ->
+                    "invoke-direct { v${thumbXInstruction.registerB} }, $publishMethod"
+                } ?: ""
 
                 addInstructions(
                     thumbXIndex + 1,
                     """
                         invoke-static { v${thumbXInstruction.registerB}, v$thumbXRegister }, $EXTENSION_CLASS->getThumbX(Landroid/view/View;I)I
                         move-result v$thumbXRegister
+                        $publishThumbPosition
                     """
                 )
 
                 // After the checks that skip the drawing, so a seekbar that draws nothing schedules no redraw.
                 addInstructionsAtControlFlowLabel(
                     it.instructionMatches.first().index,
-                    "invoke-static/range { p0 .. p0 }, $EXTENSION_CLASS->onSeekbarDraw(Landroid/view/View;)V"
+                    "invoke-static { p0 }, $EXTENSION_CLASS->onSeekbarDraw(Landroid/view/View;)V"
                 )
             }
         }

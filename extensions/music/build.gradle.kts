@@ -16,13 +16,14 @@ dependencies {
     testImplementation(libs.junit)
     testImplementation(libs.json)
     testImplementation(libs.kxml2)
+    testImplementation(testFixtures(project(":extensions:shared:library")))
 
     providedByOtherExtensions(libs.morphe.extensions.library)
     providedByOtherExtensions(libs.protobuf.javalite)
     providedByOtherExtensions(project(":extensions:shared:library"))
     providedByOtherExtensions(project(":extensions:shared-youtube:library"))
+    providedByOtherExtensions(project(":extensions:assistant:library"))
 
-    compileOnly(project(":extensions:assistant:library"))
     compileOnly(project(":extensions:shared-youtube:stub"))
     compileOnly(project(":extensions:youtube:stub"))
 }

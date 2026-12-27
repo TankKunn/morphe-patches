@@ -44,7 +44,7 @@ val openSystemShareSheetPatch = patch(
 
     execute {
         if (!is_2026_24_0_or_greater) {
-            return@execute Logger.getLogger(this::class.java.name).warning(
+            return@execute Logger.getLogger(this::class.java.name).info(
                 "'Open system share sheet' requires Reddit 2026.24.0+"
             )
         }
@@ -64,7 +64,7 @@ val openSystemShareSheetPatch = patch(
         }.distinct().single()
         val shareableDataClass = nonShareableTextMatches.first().method.parameterTypes.first().toString()
 
-        val actionClickedClasses = ShareSheetActionClickedToStringFingerprint.matchAll().map { it.classDef }
+        val actionClickedClasses = ShareSheetActionClickedToStringFingerprint.matchAllClasses()
 
         /**
          * Adds the extension interface to the event handler of the share sheet, and replaces the event that loads

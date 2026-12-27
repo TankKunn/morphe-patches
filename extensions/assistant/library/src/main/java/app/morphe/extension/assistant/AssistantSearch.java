@@ -38,7 +38,6 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ExecutorService;
-import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Supplier;
 
@@ -52,9 +51,12 @@ import app.morphe.extension.shared.settings.Setting;
 import app.morphe.extension.shared.settings.SharedSettings;
 import app.morphe.extension.shared.settings.search.BaseSearchViewController;
 import app.morphe.extension.shared.settings.search.SearchAssistant;
+import app.morphe.extension.shared.settings.search.SparkleDrawable;
 import app.morphe.extension.shared.theme.ThemeUtils;
 import app.morphe.extension.shared.ui.CustomDialog;
 import app.morphe.extension.shared.ui.Dim;
+import app.morphe.extension.shared.utils.ActivityUtils;
+import app.morphe.extension.shared.utils.DaemonThreads;
 
 /**
  * The settings assistant in the settings search bar of one settings screen. It shows a guide
@@ -83,7 +85,8 @@ final class AssistantSearch implements SearchAssistant {
      */
     private static final long INDEX_DELAY_MS = 1000;
 
-    private record CandidateBundle(String details, Set<String> keys, boolean hasBuiltIns) {
+    private record CandidateBundle(String details, Set<String> keys, boolean hasBuiltIns,
+                                   List<SettingEntry> hintMatches) {
     }
 
     /**
@@ -97,8 +100,9 @@ final class AssistantSearch implements SearchAssistant {
         @Nullable
         Runnable buttonAction;
         /**
-         * If the card is shown even after the user closed the guide, such as while something
-         * downloads, so it can still be canceled.
+         * If the card is shown even after the user closed the guide: only while a model
+         * downloads, so it can still be canceled. Loading and indexing are not, because they
+         * often take only a moment and would make the closed card flash.
          */
         boolean busy;
     }
@@ -107,8 +111,7 @@ final class AssistantSearch implements SearchAssistant {
      * Ranks settings and builds prompts, so typing stays smooth. One task runs at a time, and a
      * task of a search that was replaced is skipped.
      */
-    private static final ExecutorService SEARCH_EXECUTOR = Executors.newSingleThreadExecutor(
-            runnable -> AssistantLocalModel.newDaemonThread(runnable, "assistant-search"));
+    private static final ExecutorService SEARCH_EXECUTOR = DaemonThreads.newSingleThreadExecutor("assistant-search");
 
     final SettingsAssistantHost host;
     private final Handler handler = new Handler(Looper.getMainLooper());
@@ -119,6 +122,11 @@ final class AssistantSearch implements SearchAssistant {
      * If a setting changed since the entries were loaded, so their values and summaries are old.
      */
     private boolean entriesStale = true;
+    /**
+     * Search model documents of the entries, or null if not built since the entries were loaded.
+     */
+    @Nullable
+    private List<AssistantLocalModel.SearchDocument> documents;
     private final AtomicInteger requestId = new AtomicInteger();
     @Nullable
     private Runnable pendingSearch;
@@ -141,12 +149,15 @@ final class AssistantSearch implements SearchAssistant {
                 entriesStale = true;
                 if (SharedSettings.SETTINGS_AI_SEARCH_TYPE.key.equals(key)) {
                     SettingsAssistant.onTypeChanged(this);
+                    updateSearchIcon();
                 }
             };
 
     AssistantSearch(SettingsAssistantHost host) {
         this.host = host;
         Setting.preferences.preferences.registerOnSharedPreferenceChangeListener(enabledListener);
+        // After the settings screen started and collected its search items.
+        handler.post(() -> AssistantCatalog.loadAiHintIdsInBackground(host, SEARCH_EXECUTOR));
         handler.postDelayed(this::indexSettings, INDEX_DELAY_MS);
     }
 
@@ -155,6 +166,13 @@ final class AssistantSearch implements SearchAssistant {
         cancelSearch();
         handler.removeCallbacksAndMessages(null);
         Setting.preferences.preferences.unregisterOnSharedPreferenceChangeListener(enabledListener);
+    }
+
+    private void updateSearchIcon() {
+        BaseSearchViewController controller = host.getSearchController();
+        if (controller != null) {
+            controller.updateSearchIcon(true);
+        }
     }
 
     boolean isClosed() {
@@ -176,6 +194,7 @@ final class AssistantSearch implements SearchAssistant {
      * main thread and takes a while, so it is done only once and after settings change.
      */
     private void loadEntries() {
+        documents = null;
         entries = AssistantCatalog.loadEntries(host);
         builtIns = host.getBuiltInSettings();
         entriesStale = entries.isEmpty() && builtIns.isEmpty();
@@ -197,22 +216,32 @@ final class AssistantSearch implements SearchAssistant {
         }
     }
 
+    /**
+     * @return The search model documents of the settings. Reuses the documents of the last call
+     *         unless a setting changed since, so opening the search after the settings were
+     *         indexed does not read the preferences again.
+     */
     List<AssistantLocalModel.SearchDocument> buildDocuments() {
-        loadEntries();
-        List<AssistantLocalModel.SearchDocument> documents =
+        if (entriesStale) {
+            loadEntries();
+        } else if (documents != null) {
+            return documents;
+        }
+        List<AssistantLocalModel.SearchDocument> built =
                 new ArrayList<>(entries.size() + builtIns.size());
         for (SettingEntry entry : entries) {
-            documents.add(new AssistantLocalModel.SearchDocument(entry.key,
+            built.add(new AssistantLocalModel.SearchDocument(entry.key,
                     AssistantLocalModel.buildDocumentText(
                             entry.title, AssistantKeywords.buildSearchText(entry))));
         }
         for (BuiltInSetting builtIn : builtIns) {
             if (!builtIn.title.isEmpty()) {
-                documents.add(new AssistantLocalModel.SearchDocument(builtIn.key,
+                built.add(new AssistantLocalModel.SearchDocument(builtIn.key,
                         AssistantLocalModel.buildDocumentText(
                                 builtIn.title, AssistantKeywords.buildBuiltInSearchText(builtIn))));
             }
         }
+        documents = Collections.unmodifiableList(built);
         return documents;
     }
 
@@ -293,6 +322,16 @@ final class AssistantSearch implements SearchAssistant {
 
     // endregion
 
+    @Override
+    public boolean isEnabled() {
+        return SettingsAssistant.isEnabled();
+    }
+
+    @Override
+    public boolean isGuideDismissed() {
+        return SettingsAssistant.isGuideDismissed();
+    }
+
     // region Guide
 
     @Nullable
@@ -366,10 +405,8 @@ final class AssistantSearch implements SearchAssistant {
             status.text = String.format(Locale.getDefault(),
                     str("morphe_settings_assistant_model_indexing"),
                     AssistantLocalModel.getSearchPreparePercent());
-            status.busy = true;
         } else if (AssistantLocalModel.isSearchPreparing()) {
             status.text = str("morphe_settings_assistant_model_loading");
-            status.busy = true;
         } else if (!AssistantLocalModel.isModelInstalled(activity)) {
             String error = SettingsAssistant.getDownloadError();
             status.text = error != null
@@ -463,7 +500,7 @@ final class AssistantSearch implements SearchAssistant {
 
     private void showDownloadDialog() {
         Activity activity = host.getActivity();
-        if (activity == null || activity.isFinishing() || activity.isDestroyed()) {
+        if (!ActivityUtils.isActive(activity)) {
             return;
         }
         String size = AssistantLocalModel.formatSize(
@@ -612,23 +649,26 @@ final class AssistantSearch implements SearchAssistant {
             String query, int reqId, Map<String, String> pageTitles, String replyText) {
         List<BuiltInSetting> keywordBuiltIns =
                 AssistantKeywords.matchBuiltIns(host, builtIns, query);
-        if (AssistantModel.isOffTopicReply(replyText)) {
+        // The page map has no AI hints, so the model can't know a page that only a hint describes.
+        List<SettingEntry> hintMatches = AssistantKeywords.findHintMatches(host, entries, query);
+        if (hintMatches.isEmpty() && AssistantModel.isOffTopicReply(replyText)) {
             if (!keywordBuiltIns.isEmpty()) {
                 return buildModelFallbackResults(query, reqId, toBuiltInMatches(keywordBuiltIns));
             }
             return () -> runQuipQuery(query, reqId, 0);
         }
         List<String> chosenPages = AssistantModel.parsePageIds(pageTitles, replyText);
-        if (chosenPages.isEmpty()) {
+        if (chosenPages.isEmpty() && hintMatches.isEmpty()) {
             return buildModelFallbackResults(query, reqId, toBuiltInMatches(keywordBuiltIns));
         }
-        CandidateBundle bundle = buildCandidateDetails(query, chosenPages, keywordBuiltIns);
+        CandidateBundle bundle = buildCandidateDetails(
+                query, hintMatches, chosenPages, keywordBuiltIns);
         if (bundle.details.isEmpty() || bundle.keys.isEmpty()) {
             return buildModelFallbackResults(query, reqId, toBuiltInMatches(keywordBuiltIns));
         }
         String detailPrompt = AssistantModel.buildDetailPrompt(
                 host.getAppName(), bundle.details, query, bundle.hasBuiltIns);
-        String firstPageTitle = pageTitles.get(chosenPages.get(0));
+        String firstPageTitle = chosenPages.isEmpty() ? null : pageTitles.get(chosenPages.get(0));
         return () -> {
             if (firstPageTitle != null && !firstPageTitle.isEmpty()) {
                 showLoading(query, String.format(Locale.getDefault(),
@@ -671,11 +711,18 @@ final class AssistantSearch implements SearchAssistant {
         }
         AssistantModel.ModelReply reply = AssistantModel.parseModelReply(
                 host, entries, builtIns, bundle.keys, query, replyText);
-        List<BuiltInMatch> builtInMatches = !reply.builtIns.isEmpty()
-                ? reply.builtIns
+        List<BuiltInMatch> builtInMatches = !reply.builtIns().isEmpty()
+                ? reply.builtIns()
                 : toBuiltInMatches(keywordBuiltIns);
-        List<MatchResult> exact = reply.exactMatches;
-        List<MatchResult> partial = reply.partialMatches;
+        List<MatchResult> exact = reply.exactMatches();
+        List<MatchResult> partial = reply.partialMatches();
+        if (exact.isEmpty() && partial.isEmpty() && !bundle.hintMatches.isEmpty()) {
+            // Gemini Nano often breaks the reply format, even if it understood the request.
+            partial = new ArrayList<>();
+            for (SettingEntry entry : bundle.hintMatches) {
+                partial.add(new MatchResult(entry, null));
+            }
+        }
         if (exact.isEmpty() && partial.isEmpty()) {
             return buildModelFallbackResults(query, reqId, builtInMatches);
         }
@@ -845,9 +892,13 @@ final class AssistantSearch implements SearchAssistant {
     }
 
     private CandidateBundle buildCandidateDetails(
-            String query, List<String> chosenPages, List<BuiltInSetting> keywordBuiltIns) {
-        List<SettingEntry> ordered = new ArrayList<>();
+            String query, List<SettingEntry> hintMatches, List<String> chosenPages,
+            List<BuiltInSetting> keywordBuiltIns) {
+        List<SettingEntry> ordered = new ArrayList<>(hintMatches);
         Set<String> seenKeys = new HashSet<>();
+        for (SettingEntry entry : hintMatches) {
+            seenKeys.add(entry.key);
+        }
 
         for (String chosenId : chosenPages) {
             int slash = chosenId.indexOf('/');
@@ -876,9 +927,9 @@ final class AssistantSearch implements SearchAssistant {
         }
 
         for (MatchResult kw : AssistantKeywords.rankByKeywords(
-                host, entries, query, AssistantKeywords.MAX_RESULTS)) {
-            if (seenKeys.add(kw.entry.key)) {
-                ordered.add(kw.entry);
+                host, entries, query)) {
+            if (seenKeys.add(kw.entry().key)) {
+                ordered.add(kw.entry());
             }
         }
 
@@ -909,7 +960,7 @@ final class AssistantSearch implements SearchAssistant {
                 hasBuiltIns = true;
             }
         }
-        return new CandidateBundle(sb.toString(), includedKeys, hasBuiltIns);
+        return new CandidateBundle(sb.toString(), includedKeys, hasBuiltIns, hintMatches);
     }
 
     /**
@@ -1050,9 +1101,9 @@ final class AssistantSearch implements SearchAssistant {
 
     private void addSettingRows(Activity activity, List<Row> rows, List<MatchResult> matches) {
         for (MatchResult match : matches) {
-            rows.add(Row.setting(match.entry.searchItem));
-            if (match.reason != null && !match.reason.isEmpty()) {
-                rows.add(Row.view(buildReasonView(activity, match.reason)));
+            rows.add(Row.setting(match.entry().searchItem));
+            if (match.reason() != null && !match.reason().isEmpty()) {
+                rows.add(Row.view(buildReasonView(activity, match.reason())));
             }
         }
     }
@@ -1074,7 +1125,7 @@ final class AssistantSearch implements SearchAssistant {
     }
 
     private View buildBuiltInRow(Context context, BuiltInMatch match) {
-        BuiltInSetting setting = match.setting;
+        BuiltInSetting setting = match.setting();
         LinearLayout row = new LinearLayout(context);
         row.setOrientation(LinearLayout.VERTICAL);
         row.setPaddingRelative(Dim.dp16, Dim.dp(12), Dim.dp16, Dim.dp(12));
@@ -1111,8 +1162,8 @@ final class AssistantSearch implements SearchAssistant {
         if (!setting.does.isEmpty()) {
             row.addView(buildSubTextView(context, setting.does, Dim.dp2));
         }
-        if (match.reason != null && !match.reason.isEmpty()) {
-            row.addView(buildSubTextView(context, match.reason, Dim.dp4));
+        if (match.reason() != null && !match.reason().isEmpty()) {
+            row.addView(buildSubTextView(context, match.reason(), Dim.dp4));
         }
         return row;
     }

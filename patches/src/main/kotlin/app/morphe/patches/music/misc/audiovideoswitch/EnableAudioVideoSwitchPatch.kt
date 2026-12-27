@@ -14,8 +14,6 @@ import app.morphe.patcher.patch.patch
 import app.morphe.patcher.util.addPatchInterface
 import app.morphe.patcher.util.registersUsed
 import app.morphe.patches.music.misc.extension.sharedExtensionPatch
-import app.morphe.patches.music.misc.mediasession.addSetMetadataWithSessionHook
-import app.morphe.patches.music.misc.mediasession.mediaSessionHookPatch
 import app.morphe.patches.music.misc.playservice.is_9_30_or_greater
 import app.morphe.patches.music.misc.playservice.versionCheckPatch
 import app.morphe.patches.music.misc.settings.PreferenceScreen
@@ -28,6 +26,7 @@ import app.morphe.patches.music.video.mode.audioVideoModePatch
 import app.morphe.patches.music.video.playerresponse.Hook
 import app.morphe.patches.music.video.playerresponse.addPlayerResponseMethodHook
 import app.morphe.patches.music.video.playerresponse.musicPlayerResponseMethodHookPatch
+import app.morphe.patches.shared.misc.mediasession.mediaSessionHookPatch
 import app.morphe.patches.shared.misc.settings.preference.SwitchPreference
 import app.morphe.patches.shared.misc.settings.preference.noTitleUnsortedPreferenceCategory
 import app.morphe.util.findInstructionIndicesReversedOrThrow
@@ -137,9 +136,6 @@ val enableAudioVideoSwitchPatch = patch(
         }
 
         // Restoring the playback state after a switch must not undo what the user did meanwhile.
-        addSetMetadataWithSessionHook(
-            "$EXTENSION_CLASS->setMediaSession(Landroid/media/session/MediaSession;Landroid/media/MediaMetadata;)V"
-        )
         mapOf(
             "onPlay" to listOf(),
             "onPause" to listOf(),

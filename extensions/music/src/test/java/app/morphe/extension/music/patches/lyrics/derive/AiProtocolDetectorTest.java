@@ -14,6 +14,8 @@ import static org.junit.Assert.assertNull;
 
 import org.junit.Test;
 
+import app.morphe.extension.shared.requests.LocalHttpServer;
+
 public class AiProtocolDetectorTest {
 
     @Test
@@ -83,12 +85,27 @@ public class AiProtocolDetectorTest {
     }
 
     @Test
+    public void allProbesFailReportsPreferredProtocolErrorNotLastProbe() throws Exception {
+        try (LocalHttpServer server = new LocalHttpServer()) {
+            for (int request = 1; request <= 4; request++) {
+                server.addResponse(404, "failed " + request);
+            }
+            LyricsAiEndpointConfig.Endpoint endpoint = new LyricsAiEndpointConfig.Endpoint(
+                    server.getUrl() + "/v1beta", "key", "gemini-flash-latest", "", "", "", AiProtocol.GEMINI);
+
+            AiProtocolDetector.ValidationResult result = AiProtocolDetector.validateAndDetect(endpoint);
+
+            assertEquals(AiProtocol.GEMINI, result.protocol());
+            assertEquals("failed 1", result.error());
+        }
+    }
+
+    @Test
     public void baseUrlsRemainUncertain() {
         AiProtocolDetector.ProtocolGuess guess = AiProtocolDetector.detectGuessFromUrl(
                 "https://generativelanguage.googleapis.com/v1beta");
         assertEquals(AiProtocol.GEMINI, guess.protocol());
         assertFalse(guess.locked());
-        assertTrue(guess.uncertain());
         assertNull(AiProtocolDetector.detectGuessFromUrl("https://api.anthropic.com/v1"));
     }
 

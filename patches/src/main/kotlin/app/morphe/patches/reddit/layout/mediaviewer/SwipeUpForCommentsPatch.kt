@@ -39,7 +39,7 @@ val swipeUpForCommentsPatch = patch(
     execute {
         // Older versions only chain posts sideways, and swiping up already opens the comments.
         if (!is_2026_24_0_or_greater) {
-            return@execute Logger.getLogger(this::class.java.name).warning(
+            return@execute Logger.getLogger(this::class.java.name).info(
                 "'Swipe up for comments' requires Reddit 2026.24.0+"
             )
         }
@@ -53,7 +53,7 @@ val swipeUpForCommentsPatch = patch(
                 it.method.addInstructionsAtControlFlowLabel(
                     valueOf.index,
                     """
-                        invoke-static/range { v$register .. v$register }, $EXTENSION_CLASS->allowVerticalChaining(Z)Z
+                        invoke-static { v$register }, $EXTENSION_CLASS->allowVerticalChaining(Z)Z
                         move-result v$register
                     """
                 )
@@ -65,7 +65,7 @@ val swipeUpForCommentsPatch = patch(
                     addInstructions(
                         index,
                         """
-                            invoke-static/range { v$register .. v$register }, $EXTENSION_CLASS->allowVerticalChaining(Z)Z
+                            invoke-static { v$register }, $EXTENSION_CLASS->allowVerticalChaining(Z)Z
                             move-result v$register
                         """
                     )

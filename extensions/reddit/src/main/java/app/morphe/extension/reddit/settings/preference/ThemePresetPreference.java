@@ -10,28 +10,23 @@ package app.morphe.extension.reddit.settings.preference;
 import static app.morphe.extension.shared.StringRef.str;
 
 import android.content.Context;
-import android.graphics.drawable.Drawable;
 
-import androidx.annotation.NonNull;
-
-import java.util.ArrayList;
-import java.util.List;
+import java.util.Arrays;
 import java.util.Locale;
+import java.util.stream.Collectors;
 
 import app.morphe.extension.reddit.patches.ThemePatch.ThemeBackground;
 import app.morphe.extension.shared.settings.EnumSetting;
 import app.morphe.extension.shared.settings.StringSetting;
-import app.morphe.extension.shared.ui.ColorDot;
 
 /**
  * Background preset of the light or dark theme, with the color of every preset next to its name.
  * Only lists the presets the theme and the Android version support.
  */
 @SuppressWarnings("deprecation")
-public final class ThemePresetPreference extends ThemeIconListPreference {
+public final class ThemePresetPreference extends ThemeIconListPreference<ThemeBackground> {
     private final boolean dark;
     private final StringSetting customColorSetting;
-    private final List<ThemeBackground> backgrounds = new ArrayList<>();
 
     public ThemePresetPreference(Context context,
                                  EnumSetting<ThemeBackground> setting,
@@ -41,20 +36,13 @@ public final class ThemePresetPreference extends ThemeIconListPreference {
         this.dark = dark;
         this.customColorSetting = customColorSetting;
 
-        List<CharSequence> entries = new ArrayList<>();
-        List<CharSequence> values = new ArrayList<>();
-        for (ThemeBackground background : ThemeBackground.values()) {
-            if (background.isAvailable(dark)) {
-                backgrounds.add(background);
-                entries.add(getEntry(background, dark));
-                values.add(background.name());
-            }
-        }
-        setEntries(entries.toArray(new CharSequence[0]));
-        setEntryValues(values.toArray(new CharSequence[0]));
+        setChoices(Arrays.stream(ThemeBackground.values())
+                        .filter(background -> background.isAvailable(dark))
+                        .collect(Collectors.toList()),
+                background -> getEntry(background, dark));
     }
 
-    private static String getEntry(ThemeBackground background, boolean dark) {
+    static String getEntry(ThemeBackground background, boolean dark) {
         return switch (background) {
             case APP_DEFAULT -> str("morphe_settings_name_default_item");
             case CUSTOM -> str("morphe_settings_name_custom_item");
@@ -66,15 +54,8 @@ public final class ThemePresetPreference extends ThemeIconListPreference {
         };
     }
 
-    @NonNull
     @Override
-    protected Drawable[] resolveIconDrawables() {
-        Context context = getContext();
-        Drawable[] swatches = new Drawable[backgrounds.size()];
-        for (int i = 0; i < swatches.length; i++) {
-            swatches[i] = ColorDot.createColorDotDrawable(
-                    backgrounds.get(i).getColor(context, dark, customColorSetting));
-        }
-        return swatches;
+    protected int getColor(ThemeBackground background) {
+        return background.getColor(getContext(), dark, customColorSetting);
     }
 }

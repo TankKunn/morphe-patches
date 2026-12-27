@@ -10,6 +10,7 @@ package app.morphe.patches.reddit.layout.theme
 import app.morphe.patcher.Fingerprint
 import app.morphe.patcher.InstructionLocation.MatchAfterImmediately
 import app.morphe.patcher.InstructionLocation.MatchAfterWithin
+import app.morphe.patcher.anyInstruction
 import app.morphe.patcher.fieldAccess
 import app.morphe.patcher.literal
 import app.morphe.patcher.methodCall
@@ -17,15 +18,22 @@ import app.morphe.patcher.opcode
 import app.morphe.patcher.resource.ResourceType
 import app.morphe.patcher.resourceLiteral
 import app.morphe.patcher.string
+import app.morphe.patches.reddit.misc.version.is_2026_50_0_or_greater
 import com.android.tools.smali.dexlib2.AccessFlags
 import com.android.tools.smali.dexlib2.Opcode
 
+/**
+ * Matches 2 classes with 2026.50.0+, which has a palette class with state and an immutable
+ * palette class, both subclasses of an abstract palette class. The same applies to the
+ * other palettes.
+ */
 internal object NeutralPaletteToStringFingerprint : Fingerprint(
     name = "toString",
     returnType = "Ljava/lang/String;",
     strings = listOf(
         "Neutral(background=",
         ", backgroundCanvas=",
+        ", backgroundContainer=",
         ", backgroundContainerStrong=",
         ", backgroundHovered=",
         ", backgroundStrong=",
@@ -34,16 +42,28 @@ internal object NeutralPaletteToStringFingerprint : Fingerprint(
 )
 
 /**
+ * The class the app reads neutral colors from: the palette class, or with 2026.50.0+
+ * the abstract class of the palette classes.
+ */
+internal fun neutralPaletteType(): String {
+    val classDef = NeutralPaletteToStringFingerprint.matchAll(1..2).first().originalClassDef
+    return if (is_2026_50_0_or_greater) classDef.superclass!! else classDef.type
+}
+
+/**
  * Parameters are the colors in the order of [NeutralPaletteToStringFingerprint].
  */
-internal object NeutralPaletteConstructorFingerprint : Fingerprint(
-    classFingerprint = NeutralPaletteToStringFingerprint,
+internal class NeutralPaletteConstructorFingerprint(paletteClass: String) : Fingerprint(
+    definingClass = paletteClass,
     name = "<init>",
     returnType = "V",
     parameters = List(25) { "J" }
 )
 
-private object SecondaryPaletteToStringFingerprint : Fingerprint(
+/**
+ * Matches 2 classes with 2026.50.0+, like [NeutralPaletteToStringFingerprint].
+ */
+internal object SecondaryPaletteToStringFingerprint : Fingerprint(
     name = "toString",
     returnType = "Ljava/lang/String;",
     strings = listOf("Secondary(background=", ", backgroundHovered=", ", backgroundSelected=")
@@ -51,13 +71,14 @@ private object SecondaryPaletteToStringFingerprint : Fingerprint(
 
 /**
  * Parameters are the normal, hovered and selected fills, then more colors.
- * R8 merged other palettes into this class, and the last parameter tells which one it is.
+ * Before 2026.50.0, R8 merged other palettes into this class, and a last int parameter
+ * tells which one it is.
  */
-internal object SecondaryPaletteConstructorFingerprint : Fingerprint(
-    classFingerprint = SecondaryPaletteToStringFingerprint,
+internal class SecondaryPaletteConstructorFingerprint(paletteClass: String) : Fingerprint(
+    definingClass = paletteClass,
     name = "<init>",
     returnType = "V",
-    parameters = List(7) { "J" } + "I"
+    parameters = List(7) { "J" } + if (is_2026_50_0_or_greater) listOf() else listOf("I")
 )
 
 private object ProfileHeaderColorsToStringFingerprint : Fingerprint(
@@ -116,7 +137,7 @@ internal object ModToolHighlightBackgroundFingerprint : Fingerprint(
         opcode(Opcode.MOVE_RESULT, MatchAfterImmediately()),
         opcode(Opcode.IF_EQZ, MatchAfterWithin(3)),
         methodCall(
-            definingClass = { NeutralPaletteToStringFingerprint.originalClassDef.type },
+            definingClass = { neutralPaletteType() },
             parameters = listOf(),
             returnType = "J",
             location = MatchAfterWithin(15)
@@ -126,15 +147,95 @@ internal object ModToolHighlightBackgroundFingerprint : Fingerprint(
 )
 
 /**
- * The community drawer has an XML background, outside the Compose palette.
+ * The community drawer and other legacy screens use XML backgrounds outside the Compose palette.
  */
-internal object CommunityDrawerOnCreateViewFingerprint : Fingerprint(
-    definingClass = "Lcom/reddit/screens/drawer/community/CommunityDrawerScreen;",
+internal class LegacyScreenOnCreateViewFingerprint(screenClass: String) : Fingerprint(
+    definingClass = screenClass,
     returnType = "Landroid/view/View;",
     parameters = listOf("Landroid/view/LayoutInflater;", "Landroid/view/ViewGroup;"),
     filters = listOf(
         methodCall(definingClass = "Lcom/reddit/screen/BaseScreen;", returnType = "Landroid/view/View;"),
         opcode(Opcode.MOVE_RESULT_OBJECT, MatchAfterImmediately())
+    )
+)
+
+/**
+ * Community info reads the root from BaseScreen instead of using the returned view.
+ */
+internal object CommunityInfoOnCreateViewFingerprint : Fingerprint(
+    definingClass = "Lcom/reddit/screens/info/SubredditInfoScreen;",
+    returnType = "Landroid/view/View;",
+    parameters = listOf("Landroid/view/LayoutInflater;", "Landroid/view/ViewGroup;"),
+    filters = listOf(
+        fieldAccess(
+            opcode = Opcode.IGET_OBJECT,
+            definingClass = "Lcom/reddit/screen/BaseScreen;",
+            type = "Landroid/view/View;"
+        ),
+        resourceLiteral(ResourceType.ID, "quarantine_info")
+    )
+)
+
+internal class LegacyListItemInflateFingerprint(layout: String) : Fingerprint(
+    filters = listOf(
+        resourceLiteral(ResourceType.LAYOUT, layout),
+        methodCall(
+            parameters = listOf("Landroid/view/ViewGroup;", "I", "Landroid/view/ViewGroup;", "Z"),
+            returnType = "Landroid/view/View;"
+        ),
+        opcode(Opcode.MOVE_RESULT_OBJECT, MatchAfterImmediately())
+    )
+)
+
+internal object AlertDialogOnCreateFingerprint : Fingerprint(
+    name = "onCreate",
+    parameters = listOf("Landroid/os/Bundle;"),
+    returnType = "V",
+    filters = listOf(
+        resourceLiteral(ResourceType.ID, "parentPanel"),
+        methodCall(smali = "Landroid/view/Window;->findViewById(I)Landroid/view/View;"),
+        opcode(Opcode.MOVE_RESULT_OBJECT, MatchAfterImmediately()),
+        resourceLiteral(ResourceType.ID, "buttonPanel")
+    )
+)
+
+/**
+ * After showing the dialog, Reddit applies the tertiary background to the neutral button
+ * and then to the negative button.
+ */
+internal object AlertDialogButtonsFingerprint : Fingerprint(
+    returnType = "V",
+    parameters = listOf("L", "Z"),
+    filters = listOf(
+        resourceLiteral(ResourceType.ID, "title_template"),
+        resourceLiteral(ResourceType.ATTR, "tertiaryButtonBackground"),
+        methodCall(
+            parameters = listOf("Landroid/content/Context;", "I"),
+            returnType = "Landroid/graphics/drawable/Drawable;"
+        ),
+        opcode(Opcode.MOVE_RESULT_OBJECT, MatchAfterImmediately()),
+        methodCall(smali = "Landroid/view/View;->setBackground(Landroid/graphics/drawable/Drawable;)V"),
+        methodCall(
+            parameters = listOf("Landroid/content/Context;", "I"),
+            returnType = "Landroid/graphics/drawable/Drawable;"
+        ),
+        opcode(Opcode.MOVE_RESULT_OBJECT, MatchAfterImmediately()),
+        methodCall(smali = "Landroid/view/View;->setBackground(Landroid/graphics/drawable/Drawable;)V")
+    )
+)
+
+/**
+ * The custom feeds list paints the space above its first row with an item decoration.
+ */
+internal object CustomFeedListDecorationConstructorFingerprint : Fingerprint(
+    name = "<init>",
+    parameters = listOf("Landroid/content/Context;", "Z", "Z"),
+    filters = listOf(
+        resourceLiteral(ResourceType.DIMEN, "single_pad"),
+        resourceLiteral(ResourceType.ATTR, "rdt_body_color"),
+        methodCall(smali = "Landroid/content/Context;->getColor(I)I"),
+        opcode(Opcode.MOVE_RESULT, MatchAfterImmediately()),
+        methodCall(smali = "Landroid/graphics/Paint;->setColor(I)V")
     )
 )
 
@@ -283,8 +384,9 @@ internal object ColorPaletteFingerprint : Fingerprint(
 
 /**
  * String representation of the Compose brand colors.
+ * Matches 2 classes with 2026.50.0+, like [NeutralPaletteToStringFingerprint].
  */
-private object BrandColorsToStringFingerprint : Fingerprint(
+internal object BrandColorsToStringFingerprint : Fingerprint(
     name = "toString",
     returnType = "Ljava/lang/String;",
     filters = listOf(
@@ -293,34 +395,77 @@ private object BrandColorsToStringFingerprint : Fingerprint(
 )
 
 /**
- * Getter returning one of the Compose brand colors.
+ * Getters returning the Compose brand colors of a brand palette class ([BrandColorsToStringFingerprint]).
+ * The class with state reads a state, and the immutable class of 2026.50.0+ reads a field.
  */
-internal object BrandColorGetterFingerprint : Fingerprint(
-    classFingerprint = BrandColorsToStringFingerprint,
-    accessFlags = listOf(AccessFlags.PUBLIC),
+internal class BrandColorGetterFingerprint(paletteClass: String) : Fingerprint(
+    definingClass = paletteClass,
+    isStatic = false,
     returnType = "J",
     parameters = listOf(),
     filters = listOf(
-        methodCall(name = "getValue", returnType = "Ljava/lang/Object;"),
+        anyInstruction(
+            methodCall(name = "getValue", returnType = "Ljava/lang/Object;"),
+            fieldAccess(opcode = Opcode.IGET_WIDE, definingClass = "this")
+        ),
         opcode(Opcode.RETURN_WIDE)
     )
 )
 
 /**
  * String representation of the Compose primary button colors, calling the color getter first.
+ * With 2026.50.0+ this is the palette class with state.
  */
 internal object PrimaryColorsToStringFingerprint : Fingerprint(
     name = "toString",
     returnType = "Ljava/lang/String;",
     filters = listOf(
         methodCall(
-            opcode = Opcode.INVOKE_VIRTUAL,
+            opcodes = listOf(Opcode.INVOKE_VIRTUAL, Opcode.INVOKE_VIRTUAL_RANGE),
             definingClass = "this",
             parameters = listOf(),
             returnType = "J"
         ),
         string("Primary(background=")
     )
+)
+
+/**
+ * String representation of the immutable primary button colors of 2026.50.0+,
+ * reading the color field first.
+ */
+internal object ImmutablePrimaryColorsToStringFingerprint : Fingerprint(
+    name = "toString",
+    returnType = "Ljava/lang/String;",
+    filters = listOf(
+        fieldAccess(
+            opcode = Opcode.IGET_WIDE,
+            definingClass = "this"
+        ),
+        string("Primary(background=")
+    )
+)
+
+/**
+ * Getter of the color that [ImmutablePrimaryColorsToStringFingerprint] reads first, 2026.50.0+
+ */
+internal object ImmutablePrimaryColorGetterFingerprint : Fingerprint(
+    classFingerprint = ImmutablePrimaryColorsToStringFingerprint,
+    isStatic = false,
+    returnType = "J",
+    parameters = listOf(),
+    filters = listOf(
+        fieldAccess(reference = { ImmutablePrimaryColorsToStringFingerprint.instructionMatches.first().fieldReference }),
+        opcode(Opcode.RETURN_WIDE, location = MatchAfterImmediately())
+    )
+)
+
+/**
+ * Color of the tab indicator: a palette getter, or with 2026.50.0+ a method that takes the theme.
+ */
+private fun tabIndicatorColorFilter() = anyInstruction(
+    methodCall(opcode = Opcode.INVOKE_VIRTUAL, parameters = listOf(), returnType = "J"),
+    methodCall(opcode = Opcode.INVOKE_STATIC, parameters = listOf("L", "L", "Z"), returnType = "J")
 )
 
 /**
@@ -331,9 +476,9 @@ internal object TabIndicatorFingerprint : Fingerprint(
     returnType = "V",
     parameters = listOf("I", "L", "L", "Z"),
     filters = listOf(
-        methodCall(opcode = Opcode.INVOKE_VIRTUAL, parameters = listOf(), returnType = "J"),
+        tabIndicatorColorFilter(),
         opcode(Opcode.MOVE_RESULT_WIDE, location = MatchAfterImmediately()),
-        methodCall(opcode = Opcode.INVOKE_VIRTUAL, parameters = listOf(), returnType = "J"),
+        tabIndicatorColorFilter(),
         opcode(Opcode.MOVE_RESULT_WIDE, location = MatchAfterImmediately()),
         literal(1.0f),
         literal(2.0f)
@@ -372,11 +517,12 @@ internal object NavigationAvatarRingFingerprint : Fingerprint(
             returnType = "L",
             location = MatchAfterImmediately()
         ),
+        // 2026.50.0+ gets the palette with a getter, which is further away.
         methodCall(
             opcode = Opcode.INVOKE_VIRTUAL,
             parameters = listOf(),
             returnType = "J",
-            location = MatchAfterWithin(6)
+            location = MatchAfterWithin(10)
         ),
         opcode(Opcode.MOVE_RESULT_WIDE, location = MatchAfterImmediately()),
         methodCall(

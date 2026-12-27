@@ -20,6 +20,7 @@ import app.morphe.patcher.util.addPatchInterface
 import app.morphe.patcher.util.getReference
 import app.morphe.patches.youtube.layout.hide.general.ContextualMenuItemBuilderFingerprint
 import app.morphe.patches.youtube.misc.extension.sharedExtensionPatch
+import app.morphe.patches.youtube.misc.litho.rendernext.renderNextHookPatch
 import app.morphe.patches.youtube.misc.proto.elementProtoParserHookPatch
 import app.morphe.patches.youtube.shared.startVideoInformerPatch
 import app.morphe.patches.youtube.video.information.videoInformationPatch
@@ -48,6 +49,7 @@ val flyoutPatch = patch(
         startVideoInformerPatch,
         videoInformationPatch,
         elementProtoParserHookPatch,
+        renderNextHookPatch,
     )
 
     execute {
@@ -109,7 +111,7 @@ val flyoutPatch = patch(
 
         FeedFlyoutBufferObjectFingerprint.method.addInstruction(
             0,
-            "invoke-static/range { p2 .. p2 }, $EXTENSION_UTILS_CLASS->" +
+            "invoke-static { p2 }, $EXTENSION_UTILS_CLASS->" +
                     "extractFlyoutIdFromMap(Ljava/util/Map;)V"
         )
 
@@ -169,6 +171,8 @@ val flyoutPatch = patch(
                         iget t0, v$enumMethodRegister, $enumIntField
                         invoke-static { t0 }, $enumMethodCall
                         move-result-object t0
+                        invoke-static { t0, v$buttonTextRegister }, $EXTENSION_UTILS_CLASS->hideShortsSaveButton(Ljava/lang/Enum;Ljava/lang/CharSequence;)Ljava/lang/CharSequence;
+                        move-result-object v$buttonTextRegister
                         invoke-static { t0, v$charCheckRegister, v$buttonTextRegister }, $EXTENSION_UTILS_CLASS->setCurrentButtonInfo(Ljava/lang/Enum;Ljava/lang/Object;Ljava/lang/CharSequence;)V
                     """
                 )

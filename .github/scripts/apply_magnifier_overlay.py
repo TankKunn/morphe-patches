@@ -25,26 +25,43 @@ def overlay_settings(source: str, destination: Path) -> None:
     old = git_show(source, "extensions/youtube/src/main/java/app/morphe/extension/youtube/settings/Settings.java")
     current = destination.read_text(encoding="utf-8")
     start_marker = "    // Magnifier appearance settings are controlled in the player Style panel."
-    end_marker = "    // Video"
-    start = old.find(start_marker)
-    end = old.find(end_marker, start)
+    end_key = '"morphe_magnifier_border_color"'
     class_marker = "public class Settings extends SharedYouTubeSettings {"
-    if start < 0 or end < 0:
+    required = (
+        "MAGNIFIER_ENABLED",
+        "MAGNIFIER_BORDER_THICKNESS",
+        "MAGNIFIER_BORDER_OPACITY",
+        "MAGNIFIER_BORDER_COLOR",
+    )
+    # Anchor the block on the magnifier declarations themselves. The old
+    # "// Video" end marker also matches "// Video description (Player)", and
+    # after a sync the magnifier block is followed by whatever upstream section
+    # comes first ("// Ads"), so a header-based marker can copy hundreds of
+    # upstream settings into the block and duplicate them.
+    start = old.find(start_marker)
+    key = old.find(end_key, start) if start >= 0 else -1
+    end = old.find(");", key) if key >= 0 else -1
+    if start < 0 or key < 0 or end < 0:
         raise SystemExit("Magnifier settings block markers changed; refusing to overlay.")
-    block = old[start:end].rstrip()
+    block = old[start:end + len(");")].rstrip()
+    declarations = re.findall(
+        r"(?m)^\s*public static final \w+(?:<[^>]+>)?\s+(\w+)\s*=", block
+    )
+    if sorted(declarations) != sorted(required):
+        raise SystemExit(
+            "Magnifier settings block contains unexpected declarations; refusing to overlay: "
+            + ", ".join(declarations)
+        )
     if "MAGNIFIER_ENABLED" not in current:
         if class_marker not in current:
             raise SystemExit("Upstream Settings class marker changed; refusing to overlay.")
         current = current.replace(class_marker, class_marker + "\n" + block + "\n\n", 1)
     else:
-        required = (
-            "MAGNIFIER_ENABLED",
-            "MAGNIFIER_BORDER_THICKNESS",
-            "MAGNIFIER_BORDER_OPACITY",
-            "MAGNIFIER_BORDER_COLOR",
-        )
-        if not all(name in current for name in required):
-            raise SystemExit("Partial magnifier settings block found; refusing an unsafe overlay.")
+        for name in required:
+            if current.count(f" {name} =") != 1:
+                raise SystemExit(
+                    f"Expected exactly one {name} declaration; refusing an unsafe overlay."
+                )
         if current.count('"morphe_magnifier_enabled"') != 1:
             raise SystemExit("Expected exactly one magnifier preference key.")
     write_text(destination, current)
@@ -74,7 +91,36 @@ def overlay_strings(source: str, destination: Path) -> None:
 
 
 def overlay_gradle_credentials(destination: Path) -> None:
+    """Point GitHub Packages credential lookups at the fork's CI secrets.
+
+    Older upstream settings.gradle.kts resolved the Morphe Gradle plugin from
+    maven.pkg.github.com and read GITHUB_ACTOR/GITHUB_TOKEN, which a fork
+    cannot use. Upstream moved the plugin to the Gradle Plugin Portal and
+    removed the repository block, so there is nothing to rewrite in that case.
+    When upstream does declare the registry, only the known credential
+    expressions are rewritten; an unknown or partial shape still fails loudly
+    so a credential change is never silently ignored.
+    """
     current = destination.read_text(encoding="utf-8")
+    markers = ("MORPHE_GPR_USER", "MORPHE_GPR_KEY")
+    present = tuple(marker for marker in markers if marker in current)
+    uses_github_packages = "GitHubPackages" in current or "maven.pkg.github.com" in current
+    if not uses_github_packages:
+        if present:
+            raise SystemExit(
+                "Fork package credential override found but upstream settings.gradle.kts "
+                "no longer declares the GitHub Packages registry; remove the override."
+            )
+        print("Upstream settings.gradle.kts no longer uses GitHub Packages; credentials overlay skipped.")
+        return
+    if present:
+        if len(present) != len(markers):
+            missing = ", ".join(marker for marker in markers if marker not in present)
+            raise SystemExit(
+                f"Partial fork package credential override in settings.gradle.kts (missing {missing}); "
+                "refusing an unsafe overlay."
+            )
+        return
     replacements = (
         (
             'username = providers.gradleProperty("gpr.user").getOrElse(System.getenv("GITHUB_ACTOR"))',
@@ -88,8 +134,6 @@ def overlay_gradle_credentials(destination: Path) -> None:
         ),
     )
     for old, new, marker in replacements:
-        if marker in current:
-            continue
         if old not in current:
             raise SystemExit(f"Upstream package credential expression changed; refusing to modify settings.gradle.kts ({marker}).")
         current = current.replace(old, new, 1)

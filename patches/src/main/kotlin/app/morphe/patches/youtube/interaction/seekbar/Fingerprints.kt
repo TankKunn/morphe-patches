@@ -327,7 +327,8 @@ internal object SeekbarBigBoardsUpdateFingerprint : Fingerprint (
     filters = listOf(
         literal(1),
         opcode(opcode = Opcode.SGET_OBJECT),
-        opcode(opcode = Opcode.IF_EQ, location = MatchAfterImmediately()),
+        // 21.50+ sets a constant before the first check.
+        opcode(opcode = Opcode.IF_EQ, location = MatchAfterWithin(3)),
         opcode(opcode = Opcode.SGET_OBJECT, location = MatchAfterImmediately()),
         opcode(opcode = Opcode.IF_EQ, location = MatchAfterImmediately()),
         opcode(opcode = Opcode.SGET_OBJECT, location = MatchAfterImmediately())
@@ -424,8 +425,8 @@ internal object PreciseSeekingRecyclerViewFingerprint : Fingerprint (
 
 /**
  * Where a progress update of the player seekbar copies the played part for drawing.
- * The first instruction match reads the drawing state of the seekbar,
- * and the last one sets the copy of the played part.
+ * The first instruction match reads the drawing state of the seekbar, the second one sets the buffered part
+ * for drawing, which is the one the seekbar keeps, and the last one sets the copy of the played part.
  */
 internal object SeekbarCopyPlayedRectFingerprint : Fingerprint(
     classFingerprint = SeekbarFingerprint,
@@ -464,6 +465,23 @@ internal object SeekbarOnDrawThumbXFingerprint : Fingerprint(
         methodCall(smali = "Ljava/lang/Math;->max(II)I", location = MatchAfterImmediately()),
         opcode(Opcode.MOVE_RESULT, location = MatchAfterImmediately()),
         methodCall(smali = "Ljava/lang/Math;->min(II)I", location = MatchAfterImmediately())
+    )
+)
+
+/**
+ * Publishes the position of the player seekbar thumb, if it changed. The first instruction match reads the x of the thumb.
+ * The pill with the seeked seconds follows this position.
+ */
+internal object SeekbarPublishThumbPositionFingerprint : Fingerprint(
+    classFingerprint = SeekbarFingerprint,
+    accessFlags = listOf(AccessFlags.PRIVATE, AccessFlags.FINAL),
+    returnType = "V",
+    parameters = listOf(),
+    filters = listOf(
+        fieldAccess(opcode = Opcode.IGET, definingClass = "this", type = "I"),
+        methodCall(name = "getLeft", parameters = listOf(), returnType = "I"),
+        methodCall(name = "getTop", parameters = listOf(), returnType = "I"),
+        methodCall(smali = "Landroid/graphics/Point;-><init>(II)V")
     )
 )
 

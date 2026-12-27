@@ -8,7 +8,6 @@
 package app.morphe.extension.reddit.patches;
 
 import android.annotation.SuppressLint;
-import android.app.Activity;
 import android.content.Context;
 import android.graphics.Color;
 import android.graphics.drawable.GradientDrawable;
@@ -25,7 +24,6 @@ import android.widget.FrameLayout;
 
 import androidx.annotation.Nullable;
 
-import app.morphe.extension.reddit.settings.RedditActivityHook;
 import app.morphe.extension.shared.Utils;
 import app.morphe.extension.shared.ui.Dim;
 
@@ -160,14 +158,7 @@ final class PostSheetDragLayout extends FrameLayout {
 
         switch (action) {
             case MotionEvent.ACTION_DOWN:
-                isDragging = false;
-                ignoreGesture = false;
-                downX = ev.getX();
-                downY = ev.getY();
-                downRawX = ev.getRawX();
-                downRawY = ev.getRawY();
-                recycleVelocityTracker();
-                trackMovement(ev);
+                beginGesture(ev);
                 return false;
 
             case MotionEvent.ACTION_MOVE:
@@ -206,14 +197,7 @@ final class PostSheetDragLayout extends FrameLayout {
 
         switch (action) {
             case MotionEvent.ACTION_DOWN:
-                isDragging = false;
-                ignoreGesture = false;
-                downX = ev.getX();
-                downY = ev.getY();
-                downRawX = ev.getRawX();
-                downRawY = ev.getRawY();
-                recycleVelocityTracker();
-                trackMovement(ev);
+                beginGesture(ev);
                 return true;
 
             case MotionEvent.ACTION_MOVE:
@@ -244,6 +228,17 @@ final class PostSheetDragLayout extends FrameLayout {
             default:
                 return false;
         }
+    }
+
+    private void beginGesture(MotionEvent ev) {
+        isDragging = false;
+        ignoreGesture = false;
+        downX = ev.getX();
+        downY = ev.getY();
+        downRawX = ev.getRawX();
+        downRawY = ev.getRawY();
+        recycleVelocityTracker();
+        trackMovement(ev);
     }
 
     private boolean shouldStartDrag(MotionEvent ev) {
@@ -303,19 +298,11 @@ final class PostSheetDragLayout extends FrameLayout {
                     .withEndAction(() -> {
                         // Hide before Reddit's own close animation resets translationY back to 0.
                         sheet.setVisibility(View.INVISIBLE);
-                        dismissSheet();
+                        PostSidePanelPatch.closeTopScreen(getContext());
                     })
                     .start();
         } else {
-            dismissSheet();
-        }
-    }
-
-    @SuppressWarnings("deprecation")
-    private void dismissSheet() {
-        Activity activity = RedditActivityHook.unwrapActivity(getContext());
-        if (activity != null) {
-            activity.onBackPressed();
+            PostSidePanelPatch.closeTopScreen(getContext());
         }
     }
 

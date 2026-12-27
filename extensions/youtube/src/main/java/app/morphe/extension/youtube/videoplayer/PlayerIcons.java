@@ -119,7 +119,15 @@ public final class PlayerIcons {
 
         final boolean useRegular = STYLE == Style.REGULAR
                 || (STYLE != Style.BOLD && AUTO_SUFFIX.isEmpty());
-        return useRegular ? appRegularName : appBoldName;
+        // Older targets do not have every bold icon.
+        return useRegular || !exists(appBoldName) ? appRegularName : appBoldName;
+    }
+
+    /**
+     * @return Drawable of {@link #name(String, String, String)}, or 0 if the app does not have the icon.
+     */
+    public static int id(String baseName, String appRegularName, String appBoldName) {
+        return ResourceUtils.getIdentifier(ResourceType.DRAWABLE, name(baseName, appRegularName, appBoldName));
     }
 
     /**
@@ -160,7 +168,7 @@ public final class PlayerIcons {
     public static void styleText(TextView text) {
         // Fixed size regardless of the system font-size setting, since the button has no room to grow.
         text.setTextSize(TypedValue.COMPLEX_UNIT_PX, Dim.dp(14));
-        text.setTextColor(0xFFFFFFFF);
+        text.setTextColor(PlayerIconTint.color());
         text.setTypeface(TEXT_TYPEFACE);
         if (IconShadow.isAvailable()) {
             text.setShadowLayer(IconShadow.BLUR_RADIUS,
@@ -193,6 +201,27 @@ public final class PlayerIcons {
         }
         if (icon instanceof AnimatedVectorDrawable animated) {
             animated.start();
+        }
+    }
+
+    /**
+     * Sets the click listeners of a player button, and animates its icon after each tap.
+     */
+    public static void setClickListeners(View button,
+                                         @Nullable View.OnClickListener onClickListener,
+                                         @Nullable View.OnLongClickListener onLongClickListener) {
+        button.setOnClickListener(view -> {
+            if (onClickListener != null) {
+                onClickListener.onClick(view);
+            }
+            animate(view);
+        });
+        if (onLongClickListener != null) {
+            button.setOnLongClickListener(view -> {
+                final boolean consumed = onLongClickListener.onLongClick(view);
+                animate(view);
+                return consumed;
+            });
         }
     }
 

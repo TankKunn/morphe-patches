@@ -2,6 +2,7 @@
  * Copyright 2026 Morphe.
  * https://github.com/MorpheApp/morphe-patches/pull/5441
  * https://github.com/MorpheApp/morphe-patches/pull/5484
+ * https://github.com/MorpheApp/morphe-patches/pull/6619
  *
  * See the included NOTICE file for GPLv3 Section 7 terms that apply to this code.
  */
@@ -10,13 +11,13 @@ package app.morphe.patches.youtube.interaction.cast
 
 import app.morphe.patcher.extensions.InstructionExtensions.addInstruction
 import app.morphe.patcher.extensions.InstructionExtensions.addInstructions
-import app.morphe.patcher.patch.PatchException
 import app.morphe.patcher.patch.classDefBy
 import app.morphe.patcher.patch.patch
 import app.morphe.patcher.patch.resourceXml
 import app.morphe.patcher.util.addPatchInterface
 import app.morphe.patcher.util.matchAllMethodIndicesForEach
 import app.morphe.patches.shared.misc.fix.proto.fixProtoLibraryPatch
+import app.morphe.patches.shared.misc.settings.preference.EXPLAINED_LIST_PREFERENCE
 import app.morphe.patches.shared.misc.settings.preference.ListPreference
 import app.morphe.patches.shared.misc.settings.preference.PreferenceScreenPreference
 import app.morphe.patches.shared.misc.settings.preference.PreferenceScreenPreference.Sorting
@@ -37,17 +38,16 @@ import com.android.tools.smali.dexlib2.iface.instruction.OneRegisterInstruction
 import com.android.tools.smali.dexlib2.iface.reference.FieldReference
 import java.util.logging.Logger
 
-private const val EXPLAINED_LIST_PREFERENCE =
-    "app.morphe.extension.youtube.settings.preference.ExplainedListPreference"
 private const val EXTENSION_SERVICE = "app.morphe.extension.youtube.cast.CastAdFreeService"
 private const val LOCAL_NETWORK_PERMISSION = "android.permission.ACCESS_LOCAL_NETWORK"
+private const val MEDIA_ROUTE_PROVIDER_ACTION = "android.media.MediaRoute2ProviderService"
 
 private const val EXTENSION_CLASS = "Lapp/morphe/extension/youtube/patches/CastingPatch;"
 private const val EXTENSION_LOUNGE_CLASS = "Lapp/morphe/extension/youtube/cast/CastMenuLounge;"
-private const val EXTENSION_SCREEN_MANAGER_INTERFACE = "Lapp/morphe/extension/youtube/cast/CastMenuLounge\$ScreenManagerInterface;"
-private const val EXTENSION_SCREEN_INTERFACE = "Lapp/morphe/extension/youtube/cast/CastMenuLounge\$ScreenInterface;"
-private const val EXTENSION_SCREEN_INFO_INTERFACE = "Lapp/morphe/extension/youtube/cast/CastMenuLounge\$ScreenInfoInterface;"
-private const val EXTENSION_CLOUD_CHANNEL_INTERFACE = "Lapp/morphe/extension/youtube/cast/CastMenuLounge\$CloudChannelInterface;"
+private const val EXTENSION_SCREEN_MANAGER_INTERFACE = $$"Lapp/morphe/extension/youtube/cast/CastMenuLounge$ScreenManagerInterface;"
+private const val EXTENSION_SCREEN_INTERFACE = $$"Lapp/morphe/extension/youtube/cast/CastMenuLounge$ScreenInterface;"
+private const val EXTENSION_SCREEN_INFO_INTERFACE = $$"Lapp/morphe/extension/youtube/cast/CastMenuLounge$ScreenInfoInterface;"
+private const val EXTENSION_CLOUD_CHANNEL_INTERFACE = $$"Lapp/morphe/extension/youtube/cast/CastMenuLounge$CloudChannelInterface;"
 
 /**
  * Defaults mask of the synthetic constructor of the screen information, for its parameters
@@ -100,6 +100,7 @@ val castingPatch = patch(
                 sorting = Sorting.UNSORTED,
                 preferences = buildSet {
                     add(SwitchPreference("morphe_restore_old_cast_behavior", summary = true))
+                    add(SwitchPreference("morphe_disable_tv_autoconnect", summary = true))
                     if (castWithoutAds) {
                         add(SwitchPreference("morphe_cast_ad_free_cast_menu", summary = true))
                         add(ListPreference("morphe_cast_ad_free_quality", tag = EXPLAINED_LIST_PREFERENCE))
@@ -137,8 +138,18 @@ val castingPatch = patch(
 
         // endregion
 
+        // Every kind of connection to a TV of the same account is built with this, whether a server
+        // config or a flag turns it on.
+        TvAutoConnectConstructorFingerprint.method.addInstructions(
+            0,
+            """
+                invoke-static { p1 }, $EXTENSION_CLASS->autoConnectToTv(Z)Z
+                move-result p1
+            """
+        )
+
         if (!castWithoutAds) {
-            Logger.getLogger(this::class.java.name).warning(
+            Logger.getLogger(this::class.java.name).info(
                 "Cast without ads requires YouTube 21.23 or newer"
             )
             return@execute
@@ -163,6 +174,17 @@ val castingPatch = patch(
                 setAttribute("android:exported", "false")
                 setAttribute("android:foregroundServiceType", "mediaPlayback")
             }
+
+            // YouTube 21.35 - 21.43 offer their Cast devices to the whole system, and Android starts YouTube
+            // every time another app plays media. Newer versions declare that only YouTube itself uses
+            // the service. The service stays declared, because the app turns it on and off.
+            manifest.elements("intent-filter").filter { filter ->
+                filter.elements("action").any {
+                    it.attribute("android:name") == MEDIA_ROUTE_PROVIDER_ACTION
+                } && filter.elements("category").none {
+                    it.attribute("android:name") == "$MEDIA_ROUTE_PROVIDER_ACTION.SELF_SCAN_ONLY"
+                }
+            }.toList().forEach { it.remove() }
         }
 
         // The Cast devices are listed in the app's own Cast menu, and their sessions connect to a fake lounge
@@ -274,10 +296,6 @@ val castingPatch = patch(
             val descriptionIndex = matches.last().index
             val descriptionRegister = matches.last().getInstruction<FiveRegisterInstruction>().registerD
 
-            // Instructions with higher registers do not compile.
-            if (screenRegister > 15 || descriptionRegister > 15) {
-                throw PatchException("Unexpected registers of the route description")
-            }
             it.method.addInstructions(
                 descriptionIndex,
                 """

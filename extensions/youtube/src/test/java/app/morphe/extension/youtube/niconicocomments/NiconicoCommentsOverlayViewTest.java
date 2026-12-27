@@ -26,4 +26,24 @@ public class NiconicoCommentsOverlayViewTest {
         assertEquals(0.5f, NiconicoCommentsOverlayView.getPictureInPictureScale(324, 1080, 20), 0.001f);
         assertEquals(10f / 12, NiconicoCommentsOverlayView.getPictureInPictureScale(648, 1080, 12), 0.001f);
     }
+
+    @Test
+    public void choosesContrastingStrokeColor() {
+        assertEquals(0xFF000000, NiconicoCommentsOverlayView.strokeColorFor(0xFFFFFFFF));
+        assertEquals(0xFF000000, NiconicoCommentsOverlayView.strokeColorFor(0xFFFFEE00));
+        assertEquals(0xFF000000, NiconicoCommentsOverlayView.strokeColorFor(0xFF2BA640));
+        assertEquals(0xFFFFFFFF, NiconicoCommentsOverlayView.strokeColorFor(0xFF000000));
+        assertEquals(0xFFFFFFFF, NiconicoCommentsOverlayView.strokeColorFor(0xFF000040));
+    }
+
+    @Test
+    public void onlyTranslationsHaveTheTranslationColor() {
+        NiconicoComment.Segment original = NiconicoComment.Segment.text("おはよう");
+        NiconicoComment.Segment translated = NiconicoComment.Segment.translated("Good morning");
+
+        assertEquals(0xFFFFFFFF, NiconicoCommentsOverlayView.segmentColor(original, 0xFFFFFFFF, 0xFF38BDF8));
+        assertEquals(0xFF38BDF8, NiconicoCommentsOverlayView.segmentColor(translated, 0xFFFFFFFF, 0xFF38BDF8));
+        // Transparent keeps the color of the comment.
+        assertEquals(0xFFFFFFFF, NiconicoCommentsOverlayView.segmentColor(translated, 0xFFFFFFFF, 0));
+    }
 }

@@ -49,17 +49,22 @@ import app.morphe.extension.youtube.innertube.PostImageLightboxOuterClass.ThemeM
 import app.morphe.extension.youtube.innertube.PostImageLightboxOuterClass.ThemeSubscriptionConfig;
 import app.morphe.extension.youtube.innertube.PostImageLightboxOuterClass.UriTemplateConfig;
 import app.morphe.extension.youtube.innertube.PostImageLightboxOuterClass.VectorState;
+import app.morphe.extension.youtube.patches.utils.ElementTemplate;
 import app.morphe.extension.youtube.patches.utils.FeedVideoCardsPatch;
 import app.morphe.extension.youtube.patches.utils.ProtoNode;
 import app.morphe.extension.youtube.settings.Settings;
 
-@SuppressWarnings("unused")
+@SuppressWarnings({"unused", "SpellCheckingInspection"})
 public final class OpenPostImagesFullscreenPatch {
 
     /**
      * Browse id of the posts feed that the images of a post open when tapped.
      */
     private static final String POSTS_FEED_BROWSE_ID = "FEpost_home";
+    /**
+     * Browse id of the community of a channel, which the images of a post of a member open when tapped.
+     */
+    static final String COMMUNITY_BROWSE_ID = "FEcommunity_page";
 
     /**
      * Field numbers of the command an image of a post runs when tapped:
@@ -70,7 +75,7 @@ public final class OpenPostImagesFullscreenPatch {
             {9, 1, 30},
             {2, 30}
     };
-    private static final int INNERTUBE_COMMAND_FIELD = 169495254;
+    static final int INNERTUBE_COMMAND_FIELD = 169495254;
     private static final int BROWSE_ENDPOINT_FIELD = 48687626;
     private static final int BROWSE_ID_FIELD = 2;
 
@@ -81,7 +86,7 @@ public final class OpenPostImagesFullscreenPatch {
      * to open the image in fullscreen.
      */
     private static final int CARD_IMAGE_FIELD = 2120;
-    private static final int CARD_IMAGE_COMMAND_FIELD = 30;
+    private static final int IMAGE_COMMAND_FIELD = 30;
     /**
      * The images of a post with many images, each in an item with its image.
      */
@@ -100,56 +105,90 @@ public final class OpenPostImagesFullscreenPatch {
     /**
      * Injection point.
      * <p>
-     * The images of a post open the posts feed when tapped, where the image must be tapped
-     * again to open it in fullscreen. Without the command of the image, the post opens
+     * The images of a post open the posts feed or a community when tapped, where the image must
+     * be tapped again to open it in fullscreen. Without the command of the image, the post opens
      * the image in fullscreen. The images of the card layout do nothing without their command,
      * so their command opens the image in fullscreen instead.
      */
     @Nullable
     public static byte[] onElementLoaded(@Nullable byte[] bytes) {
-        if (!Settings.OPEN_POST_IMAGES_FULLSCREEN.get() || bytes == null
-                || !FeedVideoCardsPatch.getElementText(bytes).contains(POSTS_FEED_BROWSE_ID)) {
+        if (!Settings.OPEN_POST_IMAGES_FULLSCREEN.get() || bytes == null) {
             return bytes;
         }
 
         try {
-            List<ProtoNode> root = ProtoNode.parse(bytes);
-            if (root == null) {
+            String elementText = FeedVideoCardsPatch.getElementText(bytes);
+            if (!elementText.contains(POSTS_FEED_BROWSE_ID) && !elementText.contains(COMMUNITY_BROWSE_ID)) {
                 return bytes;
             }
-
-            boolean modified = false;
-            for (int[] path : IMAGE_TAP_COMMAND_PATHS) {
-                for (ProtoNode command : ProtoNode.findMessages(root, path)) {
-                    if (opensPostsFeed(command)) {
-                        command.remove();
-                        modified = true;
-                    }
-                }
-            }
-            if (replaceCardImageCommands(bytes, root)) {
-                modified = true;
-            }
-            if (!modified) {
-                return bytes;
-            }
-
-            Logger.printDebug(() -> "Changed the posts feed command of post images");
-            return ProtoNode.write(root);
+            return openImagesInFullscreen(bytes);
         } catch (Exception ex) {
             Logger.printException(() -> "onElementLoaded failure", ex);
             return bytes;
         }
     }
 
-    private static boolean opensPostsFeed(ProtoNode command) {
-        List<ProtoNode> fields = command.children;
-        if (fields == null) {
-            return false;
+    /**
+     * @return The element with changed image commands, or the same bytes if it has none.
+     */
+    static byte[] openImagesInFullscreen(byte[] bytes) throws IOException {
+        List<ProtoNode> root = ProtoNode.parse(bytes);
+        if (root == null) {
+            return bytes;
         }
-        ProtoNode browseId = ProtoNode.field(ProtoNode.message(fields,
+
+        boolean modified = false;
+        for (int[] path : IMAGE_TAP_COMMAND_PATHS) {
+            for (ProtoNode command : ProtoNode.findMessages(root, path)) {
+                if (opensPosts(command)) {
+                    command.remove();
+                    modified = true;
+                }
+            }
+        }
+        if (replaceCardImageCommands(bytes, root)) {
+            modified = true;
+        }
+        if (!modified) {
+            return bytes;
+        }
+
+        Logger.printDebug(() -> "Changed the command of post images");
+        return ProtoNode.write(root);
+    }
+
+    /**
+     * @param command The command of an image of a post.
+     * @return If the command opens the posts feed, or the community that the post is from.
+     */
+    private static boolean opensPosts(ProtoNode command) {
+        String browseId = getBrowseId(command);
+        if (POSTS_FEED_BROWSE_ID.equals(browseId)) {
+            return true;
+        }
+        // The titles of communities can have the same field numbers.
+        ProtoNode image = command.getParent();
+        return COMMUNITY_BROWSE_ID.equals(browseId) && image != null
+                && !PostImageDownloadPatch.findImages(ProtoNode.texts(getFieldsWithoutCommand(image))).isEmpty();
+    }
+
+    /**
+     * @return The id of the page that a command of an element opens, or null if it does not open a page.
+     */
+    @Nullable
+    static String getBrowseId(ProtoNode command) {
+        if (command.children == null) {
+            return null;
+        }
+        ProtoNode browseId = ProtoNode.field(ProtoNode.message(command.children,
                 INNERTUBE_COMMAND_FIELD, BROWSE_ENDPOINT_FIELD), BROWSE_ID_FIELD);
-        return browseId != null && POSTS_FEED_BROWSE_ID.equals(browseId.decodeText());
+        return browseId == null ? null : browseId.decodeText();
+    }
+
+    private static List<ProtoNode> getFieldsWithoutCommand(ProtoNode image) {
+        List<ProtoNode> fields = image.children == null ? new ArrayList<>() : new ArrayList<>(image.children);
+        fields.removeIf(field -> field.getFieldNumber() == IMAGE_COMMAND_FIELD);
+        return fields;
     }
 
     /**
@@ -199,14 +238,12 @@ public final class OpenPostImagesFullscreenPatch {
             // The fullscreen view shows the images without their command.
             List<ByteString> imageBytes = new ArrayList<>(postImages.size());
             for (ProtoNode image : postImages) {
-                List<ProtoNode> fields = new ArrayList<>(image.children);
-                fields.removeIf(field -> field.getFieldNumber() == CARD_IMAGE_COMMAND_FIELD);
-                imageBytes.add(ByteString.copyFrom(ProtoNode.write(fields)));
+                imageBytes.add(ByteString.copyFrom(ProtoNode.write(getFieldsWithoutCommand(image))));
             }
             Command show = lightbox.show(imageBytes, indexState);
             for (int index = 0; index < postImages.size(); index++) {
-                ProtoNode command = ProtoNode.field(postImages.get(index).children, CARD_IMAGE_COMMAND_FIELD);
-                if (command != null && opensPostsFeed(command)) {
+                ProtoNode command = ProtoNode.field(postImages.get(index).children, IMAGE_COMMAND_FIELD);
+                if (command != null && opensPosts(command)) {
                     command.setPayload(Lightbox.open(show, index, indexState).toByteArray());
                     replaced = true;
                 }
@@ -277,7 +314,7 @@ public final class OpenPostImagesFullscreenPatch {
             /**
              * Uri of the template, with the hash of the version the app has.
              */
-            static final FeedCardLayoutPatch.VideoTemplate TEMPLATE = new FeedCardLayoutPatch.VideoTemplate(
+            static final ElementTemplate TEMPLATE = new ElementTemplate(
                     "post_image_lightbox.e", null, ElementModel.LIGHTBOX_FIELD_NUMBER,
                     LightboxModel.CONTEXT_FIELD_NUMBER, CAPABILITIES_FIELD);
 

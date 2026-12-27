@@ -18,9 +18,7 @@ import org.json.JSONObject;
 
 import java.io.IOException;
 import java.net.HttpURLConnection;
-import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
-import java.text.Normalizer;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashSet;
@@ -31,8 +29,12 @@ import java.util.Set;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
+import app.morphe.extension.music.shared.metadata.ArtistCredits;
+import app.morphe.extension.music.shared.metadata.MetadataRules;
 import app.morphe.extension.shared.Logger;
 import app.morphe.extension.shared.requests.Requester;
+import app.morphe.extension.shared.requests.UrlEncoding;
+import app.morphe.extension.shared.utils.JsonUtils;
 
 /**
  * Searches the Apple Music catalog (amp-api.music.apple.com) the way the music.apple.com web player does,
@@ -68,10 +70,6 @@ final class AppleMusicCatalog {
             Pattern.compile("/assets/index(?:-legacy)?[~-][a-zA-Z0-9_-]+\\.js");
     private static final Pattern TOKEN_PATTERN =
             Pattern.compile("ey[a-zA-Z0-9_-]+\\.ey[a-zA-Z0-9_-]+\\.[a-zA-Z0-9_-]+");
-    private static final Pattern ARTIST_SEPARATOR_PATTERN = Pattern.compile(
-            "(?i)\\s*,\\s*|\\s*&\\s*|\\s+×\\s+|\\s+x\\s+|\\bfeat\\.?\\b|\\bft\\.?\\b|\\bfeaturing\\b|\\bwith\\b");
-    private static final Pattern DIACRITIC_PATTERN = Pattern.compile("\\p{Mn}+");
-    private static final Pattern NON_ALPHANUMERIC_PATTERN = Pattern.compile("[^a-z0-9]+");
     private static final Pattern ALBUM_URL_ID_PATTERN = Pattern.compile("/album/(?:[^/?]+/)?(\\d+)(?:[?#]|$)");
 
     /**
@@ -214,7 +212,7 @@ final class AppleMusicCatalog {
         StringBuilder url = new StringBuilder(CATALOG_API_URL).append(path).append('?');
         for (int i = 0; i + 1 < parameters.length; i += 2) {
             if (i > 0) url.append('&');
-            url.append(parameters[i]).append('=').append(URLEncoder.encode(parameters[i + 1], "UTF-8"));
+            url.append(parameters[i]).append('=').append(UrlEncoding.encode(parameters[i + 1]));
         }
 
         HttpURLConnection connection = connect(url.toString(), getToken(), null);
@@ -233,7 +231,8 @@ final class AppleMusicCatalog {
      * @return The HLS playlist url of the motion artwork of the album of a song, or null if there is none.
      */
     @Nullable
-    static String findMotionArtwork(String title, String artist, @Nullable String album)
+    static String findMotionArtwork(String title, String artist, @Nullable String album,
+                                    long expectedDurationMs)
             throws IOException, JSONException {
         Set<String> storefronts = new LinkedHashSet<>(Arrays.asList(getStorefront(), DEFAULT_STOREFRONT));
         List<String> albums = album == null
@@ -243,7 +242,7 @@ final class AppleMusicCatalog {
 
         for (String storefront : storefronts) {
             for (String searchAlbum : albums) {
-                String url = findMotionArtwork(storefront, title, artist, searchAlbum, checkedAlbums);
+                String url = findMotionArtwork(storefront, title, artist, searchAlbum, expectedDurationMs, checkedAlbums);
                 if (url != null) return url;
             }
         }
@@ -252,7 +251,8 @@ final class AppleMusicCatalog {
 
     @Nullable
     private static String findMotionArtwork(String storefront, String title, String artist,
-                                            @Nullable String album, Set<String> checkedAlbums)
+                                            @Nullable String album, long expectedDurationMs,
+                                            Set<String> checkedAlbums)
             throws IOException, JSONException {
         String titleQuery = toLowerCase(title).contains(toLowerCase(artist)) ? title : artist + " " + title;
         String query = album != null && !toLowerCase(titleQuery).contains(toLowerCase(album))
@@ -265,9 +265,7 @@ final class AppleMusicCatalog {
                 "limit", SEARCH_RESULT_LIMIT,
                 "extend", "editorialVideo",
                 "include", "albums");
-        JSONObject results = root.optJSONObject("results");
-        JSONObject songs = results == null ? null : results.optJSONObject("songs");
-        JSONArray data = songs == null ? null : songs.optJSONArray("data");
+        JSONArray data = JsonUtils.findArray(root, "results", "songs", "data");
         if (data == null) {
             Logger.printDebug(() -> "No search results for: " + storefront + " " + query);
             return null;
@@ -280,7 +278,8 @@ final class AppleMusicCatalog {
             if (attributes == null) continue;
 
             final int score = getScore(attributes, title, artist, album);
-            if (score >= MINIMUM_SCORE) {
+            if (score >= MINIMUM_SCORE
+                    && ArtworkDuration.matches(expectedDurationMs, attributes.optLong("durationInMillis"))) {
                 candidates.add(new Candidate(song, score));
             }
         }
@@ -352,9 +351,7 @@ final class AppleMusicCatalog {
 
     @Nullable
     private static String getAlbumId(JSONObject song) throws JSONException {
-        JSONObject relationships = song.optJSONObject("relationships");
-        JSONObject albums = relationships == null ? null : relationships.optJSONObject("albums");
-        JSONArray data = albums == null ? null : albums.optJSONArray("data");
+        JSONArray data = JsonUtils.findArray(song, "relationships", "albums", "data");
         if (data != null && data.length() > 0) {
             String id = data.getJSONObject(0).optString("id");
             if (!id.isEmpty()) return id;
@@ -405,14 +402,7 @@ final class AppleMusicCatalog {
     }
 
     private static List<String> splitArtists(String artists) {
-        List<String> list = new ArrayList<>();
-        for (String artist : ARTIST_SEPARATOR_PATTERN.split(artists)) {
-            String normalized = normalize(artist);
-            if (!normalized.isEmpty()) {
-                list.add(normalized);
-            }
-        }
-        return list;
+        return ArtistCredits.splitForCatalog(artists, AppleMusicCatalog::normalize);
     }
 
     private static boolean isCompilation(String name) {
@@ -427,9 +417,7 @@ final class AppleMusicCatalog {
      * @return The text in lowercase letters and digits without accents, with single spaces between words.
      */
     private static String normalize(String text) {
-        String decomposed = Normalizer.normalize(toLowerCase(text), Normalizer.Form.NFKD);
-        String withoutDiacritics = DIACRITIC_PATTERN.matcher(decomposed).replaceAll("");
-        return NON_ALPHANUMERIC_PATTERN.matcher(withoutDiacritics).replaceAll(" ").trim();
+        return MetadataRules.normalizeForCatalog(text, true);
     }
 
     private static String toLowerCase(String text) {

@@ -43,6 +43,8 @@ import app.morphe.extension.reddit.settings.Settings;
 import app.morphe.extension.shared.Logger;
 import app.morphe.extension.shared.ResourceUtils;
 import app.morphe.extension.shared.Utils;
+import app.morphe.extension.shared.ui.AfterAttached;
+import app.morphe.extension.shared.ui.AfterDetached;
 import app.morphe.extension.shared.ui.Dim;
 import app.morphe.extension.shared.ui.ViewDirection;
 
@@ -262,18 +264,29 @@ public final class PostSidePanelPatch {
     }
 
     /**
+     * @return View of a panel or bottom sheet that is still shown, or null if none is.
+     */
+    @Nullable
+    private static View getShownPanelView() {
+        synchronized (panelViews) {
+            // The views of closed screens can remain until they are garbage collected.
+            for (View view : panelViews.keySet()) {
+                if (view.isAttachedToWindow()) {
+                    return view;
+                }
+            }
+        }
+        return null;
+    }
+
+    /**
      * @return Presentation of a panel or bottom sheet that is still shown, or full screen if none is.
      */
     private static Presentation getShownPanelPresentation() {
         synchronized (panelViews) {
-            // The views of closed screens can remain until they are garbage collected.
-            for (Map.Entry<View, Presentation> entry : panelViews.entrySet()) {
-                if (entry.getKey().isAttachedToWindow()) {
-                    return entry.getValue();
-                }
-            }
+            View view = getShownPanelView();
+            return view == null ? Presentation.FULL_SCREEN : panelViews.get(view);
         }
-        return Presentation.FULL_SCREEN;
     }
 
     /**
@@ -304,6 +317,9 @@ public final class PostSidePanelPatch {
 
     /**
      * Injection point.
+     * <p>
+     * A screen pushed as the main screen opens behind a panel or bottom sheet,
+     * so a post panel or bottom sheet is closed first.
      *
      * @return If the screen is pushed as the main screen. False while the profile panel is shown,
      *         so the screen opens on top of it.
@@ -311,15 +327,26 @@ public final class PostSidePanelPatch {
     public static boolean pushAsMainScreen(boolean main) {
         if (!main) return false;
         try {
-            WeakReference<View> panelViewRef = profilePanelView;
-            if (panelViewRef == null) {
-                return true;
+            View profileView = profilePanelView == null ? null : profilePanelView.get();
+            if (profileView != null && profileView.isAttachedToWindow()) {
+                return false;
             }
-            View panelView = panelViewRef.get();
-            return panelView == null || !panelView.isAttachedToWindow();
+
+            View postView = getShownPanelView();
+            if (postView != null) {
+                closeTopScreen(postView.getContext());
+            }
         } catch (Exception ex) {
             Logger.printException(() -> "pushAsMainScreen failure", ex);
-            return true;
+        }
+        return true;
+    }
+
+    @SuppressWarnings("deprecation")
+    static void closeTopScreen(Context context) {
+        Activity activity = RedditActivityHook.unwrapActivity(context);
+        if (activity != null) {
+            activity.onBackPressed();
         }
     }
 
@@ -560,11 +587,7 @@ public final class PostSidePanelPatch {
         if (window != null) {
             final boolean lightStatusBar = isLightStatusBar(window);
             // The feed stays attached behind the sheet, so it does not restore the icon color that the post changed.
-            root.addOnAttachStateChangeListener(new View.OnAttachStateChangeListener() {
-                @Override
-                public void onViewAttachedToWindow(@NonNull View v) {
-                }
-
+            root.addOnAttachStateChangeListener(new AfterDetached() {
                 @Override
                 public void onViewDetachedFromWindow(@NonNull View v) {
                     v.removeOnAttachStateChangeListener(this);
@@ -578,15 +601,11 @@ public final class PostSidePanelPatch {
         if (root.isAttachedToWindow()) {
             applyBottomSheetTopGap(root, sheet, topGap);
         } else {
-            root.addOnAttachStateChangeListener(new View.OnAttachStateChangeListener() {
+            root.addOnAttachStateChangeListener(new AfterAttached() {
                 @Override
                 public void onViewAttachedToWindow(@NonNull View v) {
                     v.removeOnAttachStateChangeListener(this);
                     applyBottomSheetTopGap(v, sheet, topGap);
-                }
-
-                @Override
-                public void onViewDetachedFromWindow(@NonNull View v) {
                 }
             });
         }

@@ -12,6 +12,7 @@ package app.morphe.extension.youtube.patches.dearrow;
 
 import static app.morphe.extension.shared.StringRef.str;
 
+import android.content.Context;
 import android.net.Uri;
 import android.view.View;
 
@@ -37,6 +38,7 @@ import app.morphe.extension.shared.patches.LithoRelayoutPatch;
 import app.morphe.extension.shared.requests.NetworkReconnect;
 import app.morphe.extension.shared.requests.Requester;
 import app.morphe.extension.shared.settings.Setting;
+import app.morphe.extension.youtube.patches.UncensorThumbnailsPatch;
 import app.morphe.extension.youtube.settings.Settings;
 import app.morphe.extension.youtube.shared.NavigationBar;
 import app.morphe.extension.youtube.shared.PlayerType;
@@ -176,15 +178,14 @@ public final class DeArrowPatch {
 
     /**
      * Available if the DeArrow icon can be shown before the titles: if DeArrow titles are used,
-     * or if DeArrow thumbnails are used and the original titles are restored, as the icon
-     * is shown only where titles are replaced.
+     * or if thumbnails are replaced with DeArrow thumbnails or still captures and the original titles
+     * are restored, as the icon is shown only where titles are replaced.
      */
     public static final class DeArrowTitleIconAvailability implements Setting.Availability {
         @Override
         public boolean isAvailable() {
             return DeArrowTitlesAvailability.usingDeArrowTitlesAnywhere()
-                    || (DeArrowThumbnailsAvailability.usingDeArrowThumbnailsAnywhere()
-                    && Settings.RESTORE_ORIGINAL_TITLES.get());
+                    || (replacesThumbnailsAnywhere() && Settings.RESTORE_ORIGINAL_TITLES.get());
         }
 
         @Override
@@ -254,6 +255,29 @@ public final class DeArrowPatch {
     private record ThumbnailLoad(String videoId, WeakReference<ImageTargetInterface> target) {
     }
 
+    /**
+     * Interface added to the RenderNext image paint unit class during patching, from 21.12.
+     */
+    public interface ImagePaintUnitInterface {
+        /**
+         * Loads the image source of the paint unit again, which it does not do otherwise
+         * for a source that it loaded. Does nothing if the paint unit has no image or no source.
+         * Must be called on the main thread.
+         */
+        void patch_loadImageAgain(Context context);
+    }
+
+    /**
+     * Interface added to the Glide target class of the RenderNext image paint units during patching, from 21.12.
+     */
+    public interface ImagePaintUnitTargetInterface {
+        /**
+         * @return The paint unit that the target loads the image of.
+         */
+        @Nullable
+        ImagePaintUnitInterface patch_getPaintUnit();
+    }
+
     public enum ThumbnailOption {
         ORIGINAL(false, false),
         DEARROW(true, false),
@@ -266,6 +290,27 @@ public final class DeArrowPatch {
         ThumbnailOption(boolean useDeArrow, boolean useStillImages) {
             this.useDeArrow = useDeArrow;
             this.useStillImages = useStillImages;
+        }
+    }
+
+    public enum DeArrowIconOption {
+        NONE(false, false),
+        TITLES(true, false),
+        THUMBNAILS(false, true),
+        TITLES_AND_THUMBNAILS(true, true);
+
+        /**
+         * If the icon is shown before DeArrow titles.
+         */
+        public final boolean showForTitles;
+        /**
+         * If the icon is shown before the titles of videos with replaced thumbnails.
+         */
+        public final boolean showForThumbnails;
+
+        DeArrowIconOption(boolean showForTitles, boolean showForThumbnails) {
+            this.showForTitles = showForTitles;
+            this.showForThumbnails = showForThumbnails;
         }
     }
 
@@ -344,6 +389,14 @@ public final class DeArrowPatch {
      */
     private static final Set<String> untrackedThumbnailVideoIds = Collections.synchronizedSet(
             Collections.newSetFromMap(Utils.createSizeRestrictedMap(100)));
+
+    /**
+     * RenderNext image paint unit that loads a video thumbnail -> video id of the thumbnail. A paint unit
+     * that loads another image is updated when the image starts loading. Accessed on the main thread
+     * and the image loading threads.
+     */
+    private static final Map<ImagePaintUnitInterface, String> paintUnitThumbnailLoads =
+            Collections.synchronizedMap(new WeakHashMap<>());
 
     static {
         dearrowAPIURI = validateSettings();
@@ -431,16 +484,6 @@ public final class DeArrowPatch {
         );
     }
 
-    /**
-     * Does not start fetching the branding. Can be called on any thread.
-     *
-     * @return If the thumbnail of the video is replaced with its crowdsourced DeArrow thumbnail
-     *         for the current navigation.
-     */
-    static boolean showsDeArrowThumbnailForCurrentNavigation(String videoId) {
-        return showsDeArrowThumbnail(thumbnailOptionForCurrentNavigation(), videoId);
-    }
-
     private static boolean showsDeArrowThumbnail(ThumbnailOption option, String videoId) {
         return option.useDeArrow && canUseDeArrowAPI()
                 && !isThumbnailUnavailable(videoId) && DeArrowBrandingRequest.hasThumbnailIfFetched(videoId);
@@ -454,7 +497,18 @@ public final class DeArrowPatch {
      */
     static boolean replacesThumbnailForCurrentNavigation(String videoId) {
         ThumbnailOption option = thumbnailOptionForCurrentNavigation();
-        return option.useStillImages || showsDeArrowThumbnail(option, videoId);
+        return (option.useStillImages && isStillCaptureAvailable(videoId)) || showsDeArrowThumbnail(option, videoId);
+    }
+
+    /**
+     * @return If a still capture of the video is shown instead of the original thumbnail,
+     *         which is not known until a still capture fails to load.
+     */
+    private static boolean isStillCaptureAvailable(String videoId) {
+        UnavailableQualities unavailable = UnavailableQualities.unavailableVideoIdLookup.get(videoId);
+        // The highest quality, which falls back to a lower quality if available.
+        return unavailable == null
+                || unavailable.getAvailableQuality(videoId, ThumbnailQuality.MAXRESDEFAULT) != null;
     }
 
     /**
@@ -571,6 +625,26 @@ public final class DeArrowPatch {
      *                          such as after the DeArrow icon of the video was tapped.
      */
     static void loadThumbnailAgain(String videoId, boolean imageModelChanged) {
+        // A paint unit does not load again its image source when its Litho view is mounted again.
+        List<ImagePaintUnitInterface> paintUnits = new ArrayList<>();
+        synchronized (paintUnitThumbnailLoads) {
+            for (Map.Entry<ImagePaintUnitInterface, String> entry : paintUnitThumbnailLoads.entrySet()) {
+                if (videoId.equals(entry.getValue())) {
+                    paintUnits.add(entry.getKey());
+                }
+            }
+        }
+        if (!paintUnits.isEmpty()) {
+            Utils.runOnMainThread(() -> {
+                Context context = Utils.getContext();
+                for (ImagePaintUnitInterface paintUnit : paintUnits) {
+                    // A paint unit that loaded another image meanwhile is not loaded again.
+                    if (videoId.equals(paintUnitThumbnailLoads.get(paintUnit))) {
+                        paintUnit.patch_loadImageAgain(context);
+                    }
+                }
+            });
+        }
         if (untrackedThumbnailVideoIds.contains(videoId)) {
             // The thumbnail can be shown by a view that is not known.
             LithoRelayoutPatch.remountListViews();
@@ -620,7 +694,7 @@ public final class DeArrowPatch {
     /**
      * @return If the thumbnails of any navigation are replaced, with DeArrow thumbnails or still captures.
      */
-    private static boolean replacesThumbnailsAnywhere() {
+    static boolean replacesThumbnailsAnywhere() {
         return Settings.DEARROW_THUMBNAIL_HOME.get() != ThumbnailOption.ORIGINAL
                 || Settings.DEARROW_THUMBNAIL_SUBSCRIPTIONS.get() != ThumbnailOption.ORIGINAL
                 || Settings.DEARROW_THUMBNAIL_LIBRARY.get() != ThumbnailOption.ORIGINAL
@@ -713,7 +787,17 @@ public final class DeArrowPatch {
             }
             String url = model instanceof String || model instanceof Uri ? model.toString() : null;
             DecodedThumbnailURL decodedURL = url == null ? null : DecodedThumbnailURL.decodeImageURL(url);
-            if (view == null) {
+            ImagePaintUnitInterface paintUnit = view == null
+                    && target instanceof ImagePaintUnitTargetInterface paintUnitTarget
+                    ? paintUnitTarget.patch_getPaintUnit()
+                    : null;
+            if (paintUnit != null) {
+                if (decodedURL == null) {
+                    paintUnitThumbnailLoads.remove(paintUnit);
+                } else {
+                    paintUnitThumbnailLoads.put(paintUnit, decodedURL.videoId);
+                }
+            } else if (view == null) {
                 if (decodedURL != null) {
                     untrackedThumbnailVideoIds.add(decodedURL.videoId);
                 }
@@ -788,7 +872,7 @@ public final class DeArrowPatch {
                 return originalURL;
             }
 
-            final var decodedURL = DecodedThumbnailURL.decodeImageURL(originalURL);
+            var decodedURL = DecodedThumbnailURL.decodeImageURL(originalURL);
             if (decodedURL == null) {
                 return originalURL; // Not a thumbnail.
             }
@@ -801,6 +885,10 @@ public final class DeArrowPatch {
             ThumbnailQuality qualityToUse = ThumbnailQuality.getQualityToUse(decodedURL.imageQuality);
             if (qualityToUse == null) {
                 // Thumbnail is a Short or a Storyboard image used for seekbar thumbnails (must not replace these).
+                return originalURL;
+            }
+            if (UncensorThumbnailsPatch.isBlurred(originalURL)) {
+                // YouTube blurs the thumbnail as sensitive content. The replacement would not be blurred.
                 return originalURL;
             }
 
@@ -904,6 +992,10 @@ public final class DeArrowPatch {
                         decodedURL.videoId, key -> new UnavailableQualities()
                 ).setNotAvailable(decodedURL.videoId, quality);
                 loadThumbnailAgain(decodedURL.videoId, false);
+                if (!isStillCaptureAvailable(decodedURL.videoId)) {
+                    // The original thumbnail is shown, so the DeArrow icon of the still capture is removed.
+                    LithoRelayoutPatch.relayoutOutdatedTexts();
+                }
             }
         } catch (Exception ex) {
             Logger.printException(() -> "Callback success error", ex);
@@ -1074,6 +1166,12 @@ public final class DeArrowPatch {
      */
     private static class DecodedThumbnailURL {
         private static final String YOUTUBE_THUMBNAIL_DOMAIN = "https://i.ytimg.com/";
+        /**
+         * URL path of the thumbnails that the creator localized. The name of the image ends with the language,
+         * such as 'vi_lc/dQw4w9WgXcQ/hq720_it.jpg' or 'hq720_zh-Hant.jpg'.
+         */
+        private static final String LOCALIZED_URL_PATH = "vi_lc";
+        private static final String DEFAULT_URL_PATH = "vi";
 
         @Nullable
         static DecodedThumbnailURL decodeImageURL(String url) {
@@ -1114,11 +1212,23 @@ public final class DeArrowPatch {
 
         DecodedThumbnailURL(String fullURL, int urlPathStartIndex, int urlPathEndIndex, int videoIdStartIndex, int videoIdEndIndex,
                             int imageSizeStartIndex, int imageSizeEndIndex, int imageExtensionEndIndex) {
-            sanitizedURL = fullURL.substring(0, imageExtensionEndIndex);
-            urlPath = fullURL.substring(urlPathStartIndex, urlPathEndIndex);
+            String path = fullURL.substring(urlPathStartIndex, urlPathEndIndex);
+            String quality = fullURL.substring(imageSizeStartIndex, imageSizeEndIndex);
             videoId = fullURL.substring(videoIdStartIndex, videoIdEndIndex);
-            imageQuality = fullURL.substring(imageSizeStartIndex, imageSizeEndIndex);
             imageExtension = fullURL.substring(imageSizeEndIndex + 1, imageExtensionEndIndex);
+
+            final int languageIndex = quality.lastIndexOf('_');
+            if (path.equals(LOCALIZED_URL_PATH) && languageIndex > 0) {
+                // A localized thumbnail only loads with its signed query parameters, and has no still captures.
+                // So the thumbnail of the video that is not localized is used instead.
+                urlPath = DEFAULT_URL_PATH;
+                imageQuality = quality.substring(0, languageIndex);
+                sanitizedURL = YOUTUBE_THUMBNAIL_DOMAIN + urlPath + '/' + videoId + '/' + imageQuality + '.' + imageExtension;
+            } else {
+                urlPath = path;
+                imageQuality = quality;
+                sanitizedURL = fullURL.substring(0, imageExtensionEndIndex);
+            }
             viewTrackingParameters = (imageExtensionEndIndex == fullURL.length())
                     ? "" : fullURL.substring(imageExtensionEndIndex);
         }

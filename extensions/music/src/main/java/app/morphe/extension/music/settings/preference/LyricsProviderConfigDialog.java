@@ -12,9 +12,7 @@ import static app.morphe.extension.shared.StringRef.str;
 import android.app.Activity;
 import android.app.Dialog;
 import android.content.Context;
-import android.text.Editable;
 import android.text.InputType;
-import android.text.TextWatcher;
 import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.View;
@@ -23,7 +21,6 @@ import android.view.WindowManager;
 import android.widget.Button;
 import android.widget.EditText;
 import android.widget.LinearLayout;
-import android.widget.ScrollView;
 import android.widget.TextView;
 
 import androidx.annotation.Nullable;
@@ -34,7 +31,6 @@ import java.util.Comparator;
 import java.util.List;
 import java.util.Objects;
 import java.util.concurrent.ExecutorService;
-import java.util.concurrent.Executors;
 import java.util.function.Consumer;
 import java.util.function.Supplier;
 
@@ -52,8 +48,10 @@ import app.morphe.extension.shared.Utils;
 import app.morphe.extension.shared.settings.preference.CustomDialogListPreference;
 import app.morphe.extension.shared.translation.DeepLClient;
 import app.morphe.extension.shared.theme.ThemeUtils;
+import app.morphe.extension.shared.ui.AfterTextChanged;
 import app.morphe.extension.shared.ui.CustomDialog;
 import app.morphe.extension.shared.ui.Dim;
+import app.morphe.extension.shared.utils.DaemonThreads;
 
 /**
  * The dialog behind a translation or romanization provider's name. Translation and romanization
@@ -62,12 +60,7 @@ import app.morphe.extension.shared.ui.Dim;
 @SuppressWarnings("unused")
 final class LyricsProviderConfigDialog {
 
-    private static final ExecutorService VALIDATION = Executors.newSingleThreadExecutor(
-            runnable -> {
-                final Thread thread = new Thread(runnable, "lyrics-provider-validate");
-                thread.setDaemon(true);
-                return thread;
-            });
+    private static final ExecutorService VALIDATION = DaemonThreads.newSingleThreadExecutor("lyrics-provider-validate");
 
     private LyricsProviderConfigDialog() {
     }
@@ -79,7 +72,7 @@ final class LyricsProviderConfigDialog {
     static void show(Activity context, String provider, Feature feature,
                      @Nullable StringSetting prompt, @Nullable StringSetting rubyPrompt,
                      Runnable onSaved) {
-        final Dialog dialog;
+        Dialog dialog;
         try {
             dialog = switch (provider) {
                 case ProcessingProviders.OPENAI_COMPATIBLE ->
@@ -111,7 +104,7 @@ final class LyricsProviderConfigDialog {
                         case ProcessingProviders.OPENAI_COMPATIBLE -> valid = OpenAIClient.validateConfig(
                                 LyricsAiEndpointConfig.effective(feature));
                         case ProcessingProviders.DEEPL -> {
-                            final String key = Settings.LYRICS_DEEPL_API_KEY.get();
+                            String key = Settings.LYRICS_DEEPL_API_KEY.get();
                             valid = !key.isEmpty() && !DeepLClient.translate(
                                     Collections.singletonList("hello"), "EN", key).isEmpty();
                         }
@@ -152,10 +145,14 @@ final class LyricsProviderConfigDialog {
                                    @Nullable StringSetting secondPrompt,
                                    String promptLabelKey, String secondPromptLabelKey,
                                    Runnable onSaved, @Nullable Runnable onReset) {
-        final Endpoint config = LyricsAiEndpointConfig.effective(feature);
-        final AiProtocol[] protocol = {config.protocol() == null
+        Endpoint config = LyricsAiEndpointConfig.effective(feature);
+        AiProtocol[] protocol = {config.protocol() == null
                 ? AiProtocol.OPENAI_COMPATIBLE : config.protocol()};
-        final String[] effort = {config.reasoningEffort()};
+        String[] effort = {config.reasoningEffort()};
+        // A successful Test already probed the endpoint. Remember that result so Save does not
+        // probe a second time and fail on a transient network error after the user saw it work.
+        Endpoint[] testedEndpoint = {null};
+        AiProtocol[] testedProtocol = {null};
         LinearLayout content = createContent(context);
 
         // No protocol selector; protocol is hidden state updated by URL + probe detection.
@@ -163,12 +160,11 @@ final class LyricsProviderConfigDialog {
         EditText tokenInput = addInput(content,
                 "morphe_music_lyrics_ai_config_api_token_label",
                 config.apiToken(), true);
-        final EditText[] urlBox = new EditText[1];
-        final EditText[] modelBox = new EditText[1];
-        final View[] extraHeadersRow = new View[1];
-        final View[] extraBodyRow = new View[1];
-        final EditText[] extraHeadersBox = new EditText[1];
-        final EditText[] extraBodyBox = new EditText[1];
+        EditText[] urlBox = new EditText[1];
+        EditText[] modelBox = new EditText[1];
+        EditText[] extraHeadersBox = new EditText[1];
+        EditText[] extraBodyBox = new EditText[1];
+        Dialog[] dialogBox = new Dialog[1];
         modelBox[0] = addModelInput(content, config.model(),
                 () -> urlBox[0] == null ? Collections.emptyList()
                         : OpenAIClient.fetchModels(new Endpoint(
@@ -179,46 +175,39 @@ final class LyricsProviderConfigDialog {
                                 extraBodyBox[0] == null ? "" : extraBodyBox[0].getText().toString().trim(),
                                 effort[0],
                                 protocol[0])));
-        final EditText modelInput = modelBox[0];
+        EditText modelInput = modelBox[0];
 
         // Generic OpenAI-style extra headers/body are hidden and not applied for native protocols.
-        final EditText extraHeadersInput = addConditionalMultiLineInput(content,
+        extraHeadersBox[0] = addMultiLineRow(content,
                 "morphe_music_lyrics_ai_config_extra_headers_label",
                 config.extraHeaders(),
-                "morphe_music_lyrics_ai_config_extra_headers_hint",
-                extraHeadersRow, extraHeadersBox, 0);
-        final EditText extraBodyInput = addConditionalMultiLineInput(content,
+                "morphe_music_lyrics_ai_config_extra_headers_hint");
+        EditText extraHeadersInput = extraHeadersBox[0];
+        View extraHeadersRow = (View) extraHeadersInput.getParent();
+        extraBodyBox[0] = addMultiLineRow(content,
                 "morphe_music_lyrics_ai_config_extra_body_label",
                 config.extraBody(),
-                "morphe_music_lyrics_ai_config_extra_body_hint",
-                extraBodyRow, extraBodyBox, 0);
+                "morphe_music_lyrics_ai_config_extra_body_hint");
+        EditText extraBodyInput = extraBodyBox[0];
+        View extraBodyRow = (View) extraBodyInput.getParent();
 
         urlBox[0] = addBaseUrlInput(content, config.baseUrl(),
-                () -> protocol[0],
-                preset -> applyPresetModel(preset, modelInput));
-        final EditText urlInput = urlBox[0];
+                preset -> {
+                    applyPresetModel(preset, modelInput);
+                    applyProtocol(preset.protocol(), protocol, urlBox[0], modelInput,
+                            extraHeadersRow, extraBodyRow, dialogBox[0], false);
+                });
+        EditText urlInput = urlBox[0];
 
-        final Dialog[] dialogBox = new Dialog[1];
-        final Runnable[] refreshEffortBox = {() -> {}};
+        Runnable[] refreshEffortBox = {() -> {}};
 
         // Immediate UI switch when an explicit native OpenAI/Gemini/Claude URL is entered.
-        urlInput.addTextChangedListener(new TextWatcher() {
-            @Override
-            public void beforeTextChanged(CharSequence s, int start, int count, int after) {
-            }
-
-            @Override
-            public void onTextChanged(CharSequence s, int start, int before, int count) {
-            }
-
-            @Override
-            public void afterTextChanged(Editable s) {
-                AiProtocol detected = AiProtocolDetector.detectFromUrl(s.toString());
-                if (detected != null && detected != protocol[0]) {
-                    applyProtocol(detected, protocol, urlInput, modelInput,
-                            extraHeadersRow, extraBodyRow, dialogBox[0], false);
-                    refreshEffortBox[0].run();
-                }
+        urlInput.addTextChangedListener((AfterTextChanged) s -> {
+            AiProtocol detected = AiProtocolDetector.detectFromUrl(s.toString());
+            if (detected != null && detected != protocol[0]) {
+                applyProtocol(detected, protocol, urlInput, modelInput,
+                        extraHeadersRow, extraBodyRow, dialogBox[0], false);
+                refreshEffortBox[0].run();
             }
         });
 
@@ -235,10 +224,13 @@ final class LyricsProviderConfigDialog {
                 return;
             }
             // Tests what is typed, then auto-detects protocol and updates UI.
-            testConnection(context, typedEndpoint(
+            Endpoint tested = typedEndpoint(
                     urlInput, tokenInput, modelInput, extraHeadersInput, extraBodyInput,
-                    effort[0], protocol[0]), result -> {
+                    effort[0], protocol[0]);
+            testConnection(context, tested, result -> {
                 if (result.error() == null) {
+                    testedEndpoint[0] = tested;
+                    testedProtocol[0] = result.protocol();
                     applyProtocol(result.protocol(), protocol, urlInput, modelInput,
                             extraHeadersRow, extraBodyRow, dialogBox[0], false);
                     refreshEffortBox[0].run();
@@ -249,15 +241,15 @@ final class LyricsProviderConfigDialog {
         refreshEffortBox[0] = addReasoningRow(content, typedEndpoint(
                 urlInput, tokenInput, modelInput, extraHeadersInput, extraBodyInput,
                 effort[0], protocol[0]), effort);
-        final Runnable refreshEffort = refreshEffortBox[0];
-        final PromptField promptField = addPromptSection(content, prompt, promptLabelKey);
-        final PromptField rubyPromptField = addPromptSection(content, secondPrompt, secondPromptLabelKey);
+        Runnable refreshEffort = refreshEffortBox[0];
+        PromptField promptField = addPromptSection(content, prompt, promptLabelKey);
+        PromptField rubyPromptField = addPromptSection(content, secondPrompt, secondPromptLabelKey);
 
         dialogBox[0] = createDialog(context,
                 protocol[0].label,
                 content,
                 () -> {
-                    final Endpoint typed = typedEndpoint(
+                    Endpoint typed = typedEndpoint(
                             urlInput, tokenInput, modelInput, extraHeadersInput, extraBodyInput,
                             effort[0], protocol[0]);
                     saveAfterDetection(context, feature, typed, protocol,
@@ -266,10 +258,10 @@ final class LyricsProviderConfigDialog {
                                 promptField.save();
                                 rubyPromptField.save();
                                 onSaved.run();
-                            }, false);
+                            }, false, testedEndpoint[0], testedProtocol[0]);
                 },
                 () -> {
-                    final Endpoint typed = typedEndpoint(
+                    Endpoint typed = typedEndpoint(
                             urlInput, tokenInput, modelInput, extraHeadersInput, extraBodyInput,
                             effort[0], protocol[0]);
                     saveAfterDetection(context, feature, typed, protocol,
@@ -278,7 +270,7 @@ final class LyricsProviderConfigDialog {
                                 Utils.showToastShort(str("morphe_music_lyrics_ai_config_toast_slot_saved",
                                         featureLabel(feature)));
                                 onSaved.run();
-                            }, true);
+                            }, true, testedEndpoint[0], testedProtocol[0]);
                 },
                 () -> {
                     LyricsAiEndpointConfig.clear(feature);
@@ -305,7 +297,7 @@ final class LyricsProviderConfigDialog {
                 () -> protocol[0].supportsExtraHeaders && !OpenAIClient.isValidExtraHeaders(
                         extraHeadersInput.getText().toString().trim()),
                 () -> {
-                    final String baseUrl = urlInput.getText().toString().trim();
+                    String baseUrl = urlInput.getText().toString().trim();
                     return !baseUrl.isEmpty()
                             && !baseUrl.startsWith("http://")
                             && !baseUrl.startsWith("https://");
@@ -319,14 +311,28 @@ final class LyricsProviderConfigDialog {
                                            AiProtocol[] protocol,
                                            EditText urlInput,
                                            EditText modelInput,
-                                           View[] extraHeadersRow,
-                                           View[] extraBodyRow,
+                                           View extraHeadersRow,
+                                           View extraBodyRow,
                                            @Nullable Dialog dialog,
                                            Runnable refreshEffort,
                                            Runnable onSaved,
-                                           boolean saveToSlot) {
+                                           boolean saveToSlot,
+                                           @Nullable Endpoint testedEndpoint,
+                                           @Nullable AiProtocol testedProtocol) {
         Utils.runOnBackgroundThread(() -> {
-            AiProtocolDetector.ValidationResult result = OpenAIClient.validateAndDetect(typed);
+            AiProtocolDetector.ValidationResult result;
+            if (testedEndpoint != null && testedProtocol != null
+                    && typed.withProtocol(testedProtocol)
+                    .equals(testedEndpoint.withProtocol(testedProtocol))) {
+                // Test already succeeded on these exact values (the protocol aside, which the test
+                // detected). Reuse its verdict instead of probing again, so a transient failure
+                // cannot block a save the user just saw work.
+                result = AiProtocolDetector.ValidationResult.success(
+                        testedProtocol, true, AiProtocolDetector.Confidence.HIGH,
+                        "reused successful test");
+            } else {
+                result = OpenAIClient.validateAndDetect(typed);
+            }
             Utils.runOnMainThread(() -> {
                 if (result.error() != null) {
                     showConnectionFailure(context, result.error());
@@ -374,16 +380,16 @@ final class LyricsProviderConfigDialog {
                                       AiProtocol[] protocol,
                                       EditText urlInput,
                                       EditText modelInput,
-                                      View[] extraHeadersRow,
-                                      View[] extraBodyRow,
+                                      View extraHeadersRow,
+                                      View extraBodyRow,
                                       @Nullable Dialog dialog,
                                       boolean updateFields) {
-        final AiProtocol previous = protocol[0];
+        AiProtocol previous = protocol[0];
         protocol[0] = newProtocol == null ? AiProtocol.OPENAI_COMPATIBLE : newProtocol;
 
         if (updateFields) {
-            final String currentBaseUrl = urlInput.getText().toString().trim();
-            final String currentModel = modelInput.getText().toString().trim();
+            String currentBaseUrl = urlInput.getText().toString().trim();
+            String currentModel = modelInput.getText().toString().trim();
             if (currentBaseUrl.isEmpty()
                     || previous != null && currentBaseUrl.equals(previous.defaultBaseUrl)) {
                 urlInput.setText(protocol[0].defaultBaseUrl);
@@ -394,40 +400,30 @@ final class LyricsProviderConfigDialog {
             }
         }
 
-        setVisible(extraHeadersRow, protocol[0].supportsExtraHeaders);
-        setVisible(extraBodyRow, protocol[0].supportsExtraBody);
+        extraHeadersRow.setVisibility(protocol[0].supportsExtraHeaders ? View.VISIBLE : View.GONE);
+        extraBodyRow.setVisibility(protocol[0].supportsExtraBody ? View.VISIBLE : View.GONE);
         if (dialog != null) {
             dialog.setTitle(protocol[0].label);
         }
     }
 
-    private static void setVisible(View[] row, boolean visible) {
-        if (row != null && row[0] != null) {
-            row[0].setVisibility(visible ? View.VISIBLE : View.GONE);
-        }
-    }
-
-    private static EditText addConditionalMultiLineInput(LinearLayout section,
-                                                         String labelKey,
-                                                         String value,
-                                                         String hintKey,
-                                                         View[] rowBox,
-                                                         EditText[] inputBox,
-                                                         int index) {
-        final Context context = section.getContext();
-        final LinearLayout row = new LinearLayout(context);
+    /**
+     * @return The input. Its parent is the row with the label, to hide both.
+     */
+    private static EditText addMultiLineRow(LinearLayout section, String labelKey,
+                                            String value, String hintKey) {
+        Context context = section.getContext();
+        LinearLayout row = new LinearLayout(context);
         row.setOrientation(LinearLayout.VERTICAL);
         row.addView(createLabel(context, labelKey));
-        final EditText input = ThemedInput.create(context);
+        EditText input = ThemedInput.create(context);
         input.setText(value);
         makeMultiLine(input, 2, 5);
-        setHint(input, hintKey);
+        input.setHint(str(hintKey));
         row.addView(input, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         section.addView(row, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-        rowBox[index] = row;
-        inputBox[index] = input;
         return input;
     }
 
@@ -437,6 +433,7 @@ final class LyricsProviderConfigDialog {
             case ROMANIZATION -> str("morphe_music_lyrics_romanization_provider_title");
             case SECTION -> str("morphe_music_lyrics_use_ai_section_title");
             case SHARE -> str("morphe_music_lyrics_share_use_ai_title");
+            case ASK_MUSIC -> str("morphe_music_ask_music_screen_title");
         };
     }
 
@@ -452,13 +449,9 @@ final class LyricsProviderConfigDialog {
                 "morphe_music_lyrics_ai_config_deepl_key_label",
                 Settings.LYRICS_DEEPL_API_KEY.get(), true);
 
-        final Button getKeyButton = CustomDialog.createButton(context,
+        ThemedInput.addButton(content, CustomDialog.createButton(context,
                 str("morphe_music_token_dialog_get_token"),
-                () -> ThemedInput.openInBrowser(context, DEEPL_DASHBOARD_URL, "DeepL dashboard button"));
-        final LinearLayout.LayoutParams getKeyParams = new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, Dim.dp36);
-        getKeyParams.topMargin = Dim.dp12;
-        content.addView(getKeyButton, getKeyParams);
+                () -> Utils.openLink(DEEPL_DASHBOARD_URL)));
 
         return createDialog(context,
                 ProcessingProviders.DEEPL_LABEL,
@@ -484,7 +477,7 @@ final class LyricsProviderConfigDialog {
                 if (setting == null || input == null) {
                     return;
                 }
-                final String text = input.getText().toString().trim();
+                String text = input.getText().toString().trim();
                 if (text.isEmpty()) {
                     setting.resetToDefault();
                 } else {
@@ -511,25 +504,11 @@ final class LyricsProviderConfigDialog {
         if (prompt == null) {
             return new PromptField(null, null);
         }
-        final EditText input = addInput(content, labelKey, prompt.get(), false);
+        EditText input = addInput(content, labelKey, prompt.get(), false);
         makeMultiLine(input, 4, 8);
-        content.addView(createHint(content.getContext(),
-                "morphe_music_lyrics_ai_prompt_dialog_hint"));
+        content.addView(ThemedInput.createNote(content.getContext(),
+                str("morphe_music_lyrics_ai_prompt_dialog_hint")));
         return new PromptField(prompt, input);
-    }
-
-    @SuppressWarnings("SameParameterValue")
-    static TextView createHint(Context context, String textKey) {
-        final int fg = ThemeUtils.getAppForegroundColor();
-        TextView hint = new TextView(context);
-        hint.setText(str(textKey));
-        hint.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
-        hint.setTextColor((0x99 << 24) | (fg & 0x00FFFFFF));
-        LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        params.topMargin = Dim.dp8;
-        hint.setLayoutParams(params);
-        return hint;
     }
 
     interface Validator {
@@ -539,7 +518,7 @@ final class LyricsProviderConfigDialog {
     static Dialog createDialog(Activity context, String title, LinearLayout content,
                                Runnable save, @Nullable Runnable saveToSlot, Runnable reset,
                                @Nullable Validator... validators) {
-        final CustomDialog customDialog = new CustomDialog.Builder(context)
+        CustomDialog customDialog = new CustomDialog.Builder(context)
                 .setTitle(title)
                 .setOkButton(str("morphe_settings_save"))
                 .setNeutralButton(str("morphe_settings_reset"), () -> {
@@ -548,8 +527,8 @@ final class LyricsProviderConfigDialog {
                 })
                 .build();
 
-        final Dialog dialog = customDialog.getDialog();
-        final Button ok = Objects.requireNonNull(customDialog.getOkButton());
+        Dialog dialog = customDialog.getDialog();
+        Button ok = Objects.requireNonNull(customDialog.getOkButton());
         ok.setOnClickListener(v -> {
             if (hasInvalidInput(validators)) {
                 return;
@@ -566,13 +545,7 @@ final class LyricsProviderConfigDialog {
                 return true;
             });
         }
-        final ScrollView scrollView = new ScrollView(context);
-        scrollView.addView(content, new ViewGroup.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-        LinearLayout.LayoutParams scrollParams = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, 0, 1.0f);
-        scrollParams.bottomMargin = Dim.dp12;
-        customDialog.addContent(scrollView, scrollParams);
+        customDialog.addScrollableContent(content);
         return dialog;
     }
 
@@ -599,7 +572,7 @@ final class LyricsProviderConfigDialog {
                                        Consumer<AiProtocolDetector.ValidationResult> onDetected) {
         Utils.showToastShort(str("morphe_music_lyrics_ai_config_status_validating"));
         Utils.runOnBackgroundThread(() -> {
-            final AiProtocolDetector.ValidationResult result = OpenAIClient.validateAndDetect(config);
+            AiProtocolDetector.ValidationResult result = OpenAIClient.validateAndDetect(config);
             Utils.runOnMainThread(() -> {
                 onDetected.accept(result);
                 if (result.error() == null) {
@@ -630,12 +603,12 @@ final class LyricsProviderConfigDialog {
      * clears a model that came from another preset, since that model belongs to another service.
      */
     private static void applyPresetModel(ProcessingProviders.EndpointPreset preset, EditText modelInput) {
-        final String presetModel = preset.model();
+        String presetModel = preset.model();
         if (!presetModel.isEmpty()) {
             modelInput.setText(presetModel);
             return;
         }
-        final String current = modelInput.getText().toString().trim();
+        String current = modelInput.getText().toString().trim();
         for (ProcessingProviders.EndpointPreset other : ProcessingProviders.ENDPOINT_PRESETS) {
             if (!other.model().isEmpty() && other.model().equals(current)) {
                 modelInput.setText("");
@@ -646,43 +619,33 @@ final class LyricsProviderConfigDialog {
 
     /** The endpoint box and its preset button, added at the top of the form. */
     private static EditText addBaseUrlInput(LinearLayout section, String value,
-                                           Supplier<AiProtocol> protocolSupplier,
                                            Consumer<ProcessingProviders.EndpointPreset> onPresetPicked) {
-        final Context context = section.getContext();
+        Context context = section.getContext();
         EditText input = ThemedInput.create(context);
         input.setText(value);
         input.setHint(str("morphe_music_lyrics_ai_config_base_url_hint"));
         Button presets = Glyph.DOWN.create(context);
         presets.setContentDescription(str("morphe_music_lyrics_ai_config_base_url_presets"));
         presets.setOnClickListener(v -> {
-            // Service presets are OpenAI-compatible URLs; native protocols need their own base URL.
-            if (protocolSupplier.get() != AiProtocol.OPENAI_COMPATIBLE) {
-                return;
-            }
-            final List<ProcessingProviders.EndpointPreset> items =
+            // Picking a preset fills its URL and model, and applies its protocol.
+            List<ProcessingProviders.EndpointPreset> items =
                     new ArrayList<>(ProcessingProviders.ENDPOINT_PRESETS);
             items.sort(Comparator.comparing(ProcessingProviders.EndpointPreset::label,
                     String.CASE_INSENSITIVE_ORDER));
-            final String[] labels = items.stream()
+            String[] labels = items.stream()
                     .map(ProcessingProviders.EndpointPreset::label)
                     .toArray(String[]::new);
             CustomDialogListPreference.createActionListDialog(context,
                     str("morphe_music_lyrics_ai_config_base_url_presets_title"),
                     labels, index -> {
-                        final ProcessingProviders.EndpointPreset preset = items.get(index);
+                        ProcessingProviders.EndpointPreset preset = items.get(index);
                         input.setText(preset.baseUrl());
                         input.setSelection(input.getText().length());
                         onPresetPicked.accept(preset);
                     }).show();
         });
 
-        LinearLayout row = new LinearLayout(context);
-        row.setOrientation(LinearLayout.HORIZONTAL);
-        row.addView(input, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1.0f));
-        LinearLayout.LayoutParams buttonParams = Glyph.DOWN.params();
-        buttonParams.leftMargin = Dim.dp8;
-        row.addView(presets, buttonParams);
-        section.addView(row, 0);
+        section.addView(inputRow(input, presets), 0);
         section.addView(createLabel(context, "morphe_music_lyrics_ai_config_base_url_label"), 0);
         return input;
     }
@@ -693,25 +656,17 @@ final class LyricsProviderConfigDialog {
      * refuses falls back to a lower one or to none when a request is made.
      */
     private static Runnable addReasoningRow(LinearLayout section, Endpoint config, String[] effort) {
-        final Context context = section.getContext();
-        final int fg = ThemeUtils.getAppForegroundColor();
+        Context context = section.getContext();
         LinearLayout row = new LinearLayout(context);
         row.setOrientation(LinearLayout.HORIZONTAL);
         row.setGravity(Gravity.CENTER_VERTICAL);
-        row.setPadding(Dim.dp12, Dim.dp10, Dim.dp12, Dim.dp10);
-        row.setBackground(CustomDialog.createRoundedBackground(10, ThemeUtils.getEditTextBackground()));
+        CustomDialog.styleCard(row);
 
-        TextView label = new TextView(context);
-        label.setText(str("morphe_music_lyrics_ai_config_reasoning_effort"));
-        label.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
-        label.setTextColor(fg);
-        row.addView(label, new LinearLayout.LayoutParams(0,
+        row.addView(CustomDialog.createText(
+                context, str("morphe_music_lyrics_ai_config_reasoning_effort"), 14), new LinearLayout.LayoutParams(0,
                 ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
-        TextView value = new TextView(context);
-        value.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
-        value.setTextColor((0xAA << 24) | (fg & 0x00FFFFFF));
-        value.setText(reasoningEffortLabel(effort[0]));
+        TextView value = CustomDialog.createSecondaryText(context, reasoningEffortLabel(effort[0]), 14);
         row.addView(value, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
@@ -721,10 +676,10 @@ final class LyricsProviderConfigDialog {
         section.addView(row, params);
 
         // Common levels are offered until the endpoint names the ones it takes.
-        final String[][] options = {COMMON_REASONING_EFFORTS};
+        String[][] options = {COMMON_REASONING_EFFORTS};
         row.setOnClickListener(v -> {
-            final String[] levels = options[0];
-            final CharSequence[] labels = new CharSequence[levels.length];
+            String[] levels = options[0];
+            CharSequence[] labels = new CharSequence[levels.length];
             for (int i = 0; i < levels.length; i++) {
                 labels[i] = reasoningEffortLabel(levels[i]);
             }
@@ -737,11 +692,11 @@ final class LyricsProviderConfigDialog {
         });
 
         Utils.runOnBackgroundThread(() -> {
-            final String[] supported = OpenAIClient.fetchReasoningEfforts(config);
+            String[] supported = OpenAIClient.fetchReasoningEfforts(config);
             if (supported.length == 0) {
                 return;
             }
-            final String[] listed = new String[supported.length + 1];
+            String[] listed = new String[supported.length + 1];
             listed[0] = "";
             System.arraycopy(supported, 0, listed, 1, supported.length);
             Utils.runOnMainThread(() -> options[0] = listed);
@@ -749,7 +704,7 @@ final class LyricsProviderConfigDialog {
         return () -> value.setText(reasoningEffortLabel(effort[0]));
     }
 
-    private static String reasoningEffortLabel(String effort) {
+    static String reasoningEffortLabel(String effort) {
         if (effort.isEmpty()) {
             return str("morphe_music_lyrics_ai_config_reasoning_effort_default");
         }
@@ -760,16 +715,7 @@ final class LyricsProviderConfigDialog {
     }
 
     static TextView createLabel(Context context, String textKey) {
-        TextView label = new TextView(context);
-        label.setText(str(textKey));
-        label.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
-        label.setTextColor(ThemeUtils.getAppForegroundColor());
-        LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        params.topMargin = Dim.dp8;
-        params.bottomMargin = Dim.dp4;
-        label.setLayoutParams(params);
-        return label;
+        return ThemedInput.createLabel(context, str(textKey));
     }
 
     /** A triangle reads as play for the action button and as a menu for the two drop-downs. */
@@ -833,16 +779,10 @@ final class LyricsProviderConfigDialog {
         input.setVerticalScrollBarEnabled(true);
     }
 
-    /** A hint defaults to a fixed gray the dark theme leaves unreadable, so it follows the app. */
-    static void setHint(EditText input, String hintKey) {
-        input.setHint(str(hintKey));
-        input.setHintTextColor((0x99 << 24) | (ThemeUtils.getAppForegroundColor() & 0x00FFFFFF));
-    }
-
     /** A model name input with a button that lists the models the provider offers. */
     static EditText addModelInput(LinearLayout section, String value,
                                   Supplier<List<String>> fetchModels) {
-        final Context context = section.getContext();
+        Context context = section.getContext();
         section.addView(createLabel(context, "morphe_music_lyrics_ai_config_model_label"));
 
         EditText input = ThemedInput.create(context);
@@ -859,19 +799,24 @@ final class LyricsProviderConfigDialog {
                     Logger.printDebug(() -> "Could not fetch the models", ex);
                     models = null;
                 }
-                final List<String> fetched = models;
+                List<String> fetched = models;
                 Utils.runOnMainThread(() -> showModelPicker(context, fetched, input));
             });
         });
 
-        LinearLayout row = new LinearLayout(context);
+        section.addView(inputRow(input, fetch));
+        return input;
+    }
+
+    /** The input with a button after it that opens the values to choose from. */
+    private static LinearLayout inputRow(EditText input, View button) {
+        LinearLayout row = new LinearLayout(input.getContext());
         row.setOrientation(LinearLayout.HORIZONTAL);
         row.addView(input, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1.0f));
         LinearLayout.LayoutParams buttonParams = Glyph.DOWN.params();
         buttonParams.leftMargin = Dim.dp8;
-        row.addView(fetch, buttonParams);
-        section.addView(row);
-        return input;
+        row.addView(button, buttonParams);
+        return row;
     }
 
     private static void showModelPicker(Context context, @Nullable List<String> models, EditText target) {
@@ -880,12 +825,12 @@ final class LyricsProviderConfigDialog {
             return;
         }
         String[] items = models.toArray(new String[0]);
-        CustomDialogListPreference.createListDialog(context,
+        CustomDialogListPreference.createSearchableListDialog(context,
                 str("morphe_music_lyrics_ai_config_fetch_models_success"), items, items,
                 target.getText().toString().trim(), index -> {
                     target.setText(items[index]);
                     target.setSelection(items[index].length());
-                }).show();
+                }, str("morphe_music_lyrics_ai_config_search_models_hint")).show();
     }
 
     private static void addTestButton(Context context, LinearLayout section, Runnable onTest) {

@@ -12,7 +12,6 @@ import androidx.annotation.Nullable;
 import java.nio.charset.StandardCharsets;
 import java.util.List;
 
-import app.morphe.extension.music.patches.lyrics.LyricsButtonPatch;
 import app.morphe.extension.music.patches.lyrics.LyricsManager;
 import app.morphe.extension.music.patches.lyrics.ui.LyricsPanelInstaller;
 import app.morphe.extension.music.patches.lyrics.ui.PlayerLiveLyricsView;
@@ -96,7 +95,7 @@ public final class MusicActionButtonsFilter extends Filter {
         );
         addIdentifierCallbacks(actionBar);
 
-        final StringFilterGroup downloadButton = new StringFilterGroup(
+        StringFilterGroup downloadButton = new StringFilterGroup(
                 Settings.HIDE_DOWNLOAD_BUTTON,
                 DOWNLOAD_MARKER + ".e",
                 MUSIC_DOWNLOAD_MARKER + ".e"
@@ -110,7 +109,7 @@ public final class MusicActionButtonsFilter extends Filter {
                 VIDEO_ACTION_BUTTON_WRAPPER_PREFIX
         );
 
-        final StringFilterGroup likeDislikeButton = new StringFilterGroup(
+        StringFilterGroup likeDislikeButton = new StringFilterGroup(
                 Settings.HIDE_LIKE_DISLIKE_BUTTON,
                 LIKE_BUTTON_MARKER + ".e",
                 DISLIKE_BUTTON_MARKER + ".e",
@@ -184,13 +183,12 @@ public final class MusicActionButtonsFilter extends Filter {
             if (!Utils.startsWith(identifier, VIDEO_ACTION_BAR_PREFIX)) {
                 return;
             }
-            if (LyricsManager.getInstance().hasLyrics()) {
+            if (Settings.LYRICS_ENABLED.get() && LyricsManager.getInstance().isLookupDone()) {
                 LyricsPanelInstaller.enableLyricsTab();
             }
             if (Settings.HIDE_ACTION_BAR.get()) {
                 treeNodeResultList.clear();
                 if (PlayerLiveLyricsView.isLiveLyricsEnabled()) {
-                    LyricsButtonPatch.setLyricsActionBarIndex(-1);
                     PlayerLiveLyricsView.refreshLaunchAvailability();
                 }
                 return;
@@ -208,25 +206,11 @@ public final class MusicActionButtonsFilter extends Filter {
                 treeNodeResultList.remove(i);
             }
             if (PlayerLiveLyricsView.isLiveLyricsEnabled()) {
-                LyricsButtonPatch.setLyricsActionBarIndex(indexOfLyricsButton(treeNodeResultList));
                 PlayerLiveLyricsView.refreshLaunchAvailability();
             }
         } catch (Exception ex) {
             Logger.printException(() -> "onLazilyConvertedElementLoaded failure", ex);
         }
-    }
-
-    /**
-     * @return Index of the remaining Lyrics button in the action bar, or -1 if there is none.
-     */
-    private static int indexOfLyricsButton(List<Object> treeNodeResultList) {
-        for (int i = 0, count = treeNodeResultList.size(); i < count; i++) {
-            byte[] buttonProto = extractButtonProto(treeNodeResultList.get(i));
-            if (buttonProto != null && classify(buttonProto) == ActionButton.LYRICS) {
-                return i;
-            }
-        }
-        return -1;
     }
 
     @Nullable

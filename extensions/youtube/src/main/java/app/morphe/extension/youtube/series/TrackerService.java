@@ -20,6 +20,7 @@ import android.os.SystemClock;
 import android.view.accessibility.AccessibilityManager;
 
 import java.io.IOException;
+import java.io.InterruptedIOException;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Collections;
@@ -66,7 +67,14 @@ public final class TrackerService {
     private final PlaylistDiscovery discovery = new PlaylistDiscovery(
             CatalogClient::request,
             SystemClock::elapsedRealtime,
-            error -> Logger.printException(() -> "Playlist discovery", error));
+            error -> {
+                // Discovery has a time limit, and running out of it on a slow connection is expected.
+                if (error instanceof InterruptedIOException) {
+                    Logger.printDebug(() -> "Playlist discovery timed out", error);
+                } else {
+                    Logger.printException(() -> "Playlist discovery", error);
+                }
+            });
     private final CopyOnWriteArrayList<Runnable> listeners = new CopyOnWriteArrayList<>();
     private final ArrayDeque<Mutation> pending = new ArrayDeque<>(); // storage thread only
     private final Map<String, Future<?>> refreshing = new HashMap<>();
@@ -692,6 +700,24 @@ public final class TrackerService {
         mutation(() -> {
                     requireCurrent(s);
                     repository.seriesOptions(s.id(), s.revision(), reverse, hideWatched, watchedOnAdvance);
+                },
+                done,
+                error);
+    }
+
+    public void setEpisodeHidden(Series s, Episode e, boolean hidden, Runnable done, Consumer<String> error) {
+        mutation(() -> {
+                    requireCurrent(s);
+                    repository.setEpisodeHidden(s.id(), e.videoId, hidden);
+                },
+                done,
+                error);
+    }
+
+    public void clearHiddenEpisodes(Series s, Runnable done, Consumer<String> error) {
+        mutation(() -> {
+                    requireCurrent(s);
+                    repository.clearHiddenEpisodes(s.id());
                 },
                 done,
                 error);

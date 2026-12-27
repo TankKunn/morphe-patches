@@ -12,12 +12,8 @@ import static app.morphe.extension.shared.StringRef.str;
 import android.content.Context;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
-import android.graphics.Color;
 import android.graphics.Typeface;
-import android.graphics.drawable.GradientDrawable;
-import android.text.Editable;
 import android.text.TextUtils;
-import android.text.TextWatcher;
 import android.util.AttributeSet;
 import android.util.TypedValue;
 import android.view.Gravity;
@@ -28,7 +24,7 @@ import android.view.animation.AnimationSet;
 import android.view.animation.DecelerateInterpolator;
 import android.view.animation.LayoutAnimationController;
 import android.view.animation.TranslateAnimation;
-import android.widget.BaseAdapter;
+import android.widget.ArrayAdapter;
 import android.widget.Button;
 import android.widget.EditText;
 import android.widget.HorizontalScrollView;
@@ -38,6 +34,7 @@ import android.widget.ListView;
 import android.widget.ScrollView;
 import android.widget.TextView;
 
+import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 
 import java.io.File;
@@ -56,7 +53,11 @@ import app.morphe.extension.music.patches.smartdownloads.SmartDownloadsManager;
 import app.morphe.extension.music.settings.Settings;
 import app.morphe.extension.shared.Utils;
 import app.morphe.extension.shared.settings.preference.CustomDialogListPreference;
+import app.morphe.extension.shared.theme.ThemeFilterPatch;
+import app.morphe.extension.shared.theme.ThemeUtils;
+import app.morphe.extension.shared.ui.AfterTextChanged;
 import app.morphe.extension.shared.ui.CustomDialog;
+import app.morphe.extension.shared.ui.Dim;
 
 /**
  * Status of Smart downloads: the tracks, an overview, the activity log and insights, and the backup.
@@ -79,15 +80,11 @@ public class SmartDownloadsStatusPreference extends SmartDownloadsPreference {
     private static final int LIST_HEIGHT_DP = 340;
     private static final int THUMB_SIZE_DP = 44;
     private static final int THUMB_RADIUS_DP = 6;
-    private static final int SORT_RADIUS_DP = 8;
 
     private static final int COLOR_ACCENT_GREEN = 0xFF81C784;
     private static final int COLOR_ACCENT_BLUE = 0xFF4FC3F7;
     private static final int COLOR_ACCENT_AMBER = 0xFFFFB74D;
     private static final int COLOR_ACCENT_RED = 0xFFE57373;
-    private static final int COLOR_MUTED_TEXT = 0xFFB0B0B0;
-    private static final int COLOR_HINT_TEXT = 0xFF888888;
-    private static final int COLOR_SURFACE_DARK = 0xFF2C2C2C;
 
     private static final long ENTRANCE_ANIM_MS = 220L;
     private static final long TAB_FADE_MS = 160L;
@@ -122,19 +119,20 @@ public class SmartDownloadsStatusPreference extends SmartDownloadsPreference {
         LinearLayout root = new LinearLayout(context);
         root.setOrientation(LinearLayout.VERTICAL);
         // The dialog already pads its content.
-        root.setPadding(0, 0, 0, dp(context, 6));
+        root.setPadding(0, 0, 0, Dim.dp6);
         root.setAlpha(0f);
-        root.setTranslationY(dp(context, SLIDE_OFFSET_DP));
+        root.setTranslationY(Dim.dp(SLIDE_OFFSET_DP));
 
         TextView header = new TextView(context);
         header.setText(str("morphe_music_smart_downloads_header_summary",
                 manager.getStatusSummary(), manager.getPendingCount()));
         header.setTextColor(COLOR_ACCENT_GREEN);
         header.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
-        header.setPadding(0, 0, 0, dp(context, 8));
+        header.setPadding(0, 0, 0, Dim.dp8);
         root.addView(header);
 
         HorizontalScrollView tabScroll = new HorizontalScrollView(context);
+        tabScroll.setHorizontalScrollBarEnabled(false);
         LinearLayout tabRow = new LinearLayout(context);
         tabRow.setOrientation(LinearLayout.HORIZONTAL);
         tabScroll.addView(tabRow);
@@ -143,43 +141,34 @@ public class SmartDownloadsStatusPreference extends SmartDownloadsPreference {
         LinearLayout controls = new LinearLayout(context);
         controls.setOrientation(LinearLayout.HORIZONTAL);
         controls.setGravity(Gravity.CENTER_VERTICAL);
-        controls.setPadding(0, dp(context, 6), 0, dp(context, 6));
+        controls.setPadding(0, Dim.dp6, 0, Dim.dp6);
 
-        EditText searchBox = new EditText(context);
-        searchBox.setHint(str("morphe_music_smart_downloads_search_hint"));
-        searchBox.setHintTextColor(COLOR_HINT_TEXT);
-        searchBox.setTextColor(Color.WHITE);
-        searchBox.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
-        searchBox.setSingleLine(true);
+        EditText searchBox = CustomDialog.createSearchBar(context,
+                str("morphe_music_smart_downloads_search_hint"), null);
         searchBox.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
         controls.addView(searchBox);
 
-        Button sortBtn = new Button(context);
-        sortBtn.setText(str("morphe_music_smart_downloads_sort_prefix", str("morphe_music_smart_downloads_sort_score")));
-        sortBtn.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11);
-        sortBtn.setTextColor(Color.WHITE);
-        sortBtn.setAllCaps(false);
-        GradientDrawable sortBg = new GradientDrawable();
-        sortBg.setColor(COLOR_SURFACE_DARK);
-        sortBg.setCornerRadius(dp(context, SORT_RADIUS_DP));
-        sortBtn.setBackground(sortBg);
-        sortBtn.setPadding(dp(context, 12), dp(context, 6), dp(context, 12), dp(context, 6));
-        controls.addView(sortBtn);
+        Button sortBtn = CustomDialog.createButton(context,
+                str("morphe_music_smart_downloads_sort_prefix", str("morphe_music_smart_downloads_sort_score")), null);
+        LinearLayout.LayoutParams sortParams = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, Dim.dp36);
+        sortParams.setMarginStart(Dim.dp8);
+        controls.addView(sortBtn, sortParams);
         root.addView(controls);
 
         ListView listView = new ListView(context);
         listView.setLayoutParams(new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, dp(context, LIST_HEIGHT_DP)));
+                ViewGroup.LayoutParams.MATCH_PARENT, Dim.dp(LIST_HEIGHT_DP)));
         listView.setLayoutAnimation(createRowCascadeAnimation());
         root.addView(listView);
 
         ScrollView infoScroll = new ScrollView(context);
         infoScroll.setLayoutParams(new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, dp(context, LIST_HEIGHT_DP)));
+                ViewGroup.LayoutParams.MATCH_PARENT, Dim.dp(LIST_HEIGHT_DP)));
         TextView infoText = new TextView(context);
-        infoText.setTextColor(Color.WHITE);
+        infoText.setTextColor(ThemeUtils.getDialogTextColor());
         infoText.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
-        infoText.setLineSpacing(dp(context, 3), 1f);
+        infoText.setLineSpacing(Dim.dp(3), 1f);
         infoScroll.addView(infoText);
         infoScroll.setVisibility(View.GONE);
         root.addView(infoScroll);
@@ -209,14 +198,15 @@ public class SmartDownloadsStatusPreference extends SmartDownloadsPreference {
             setSummary(manager.getStatusSummary());
         };
 
-        Button btnTracks = makeTabBtn(context, str("morphe_music_smart_downloads_tab_tracks"));
-        Button btnOverview = makeTabBtn(context, str("morphe_music_smart_downloads_tab_overview"));
-        Button btnActivity = makeTabBtn(context, str("morphe_music_smart_downloads_tab_activity"));
-        Button btnInsights = makeTabBtn(context, str("morphe_music_smart_downloads_tab_insights"));
-        tabRow.addView(btnTracks);
-        tabRow.addView(btnOverview);
-        tabRow.addView(btnActivity);
-        tabRow.addView(btnInsights);
+        Button btnTracks = CustomDialog.createButton(context, str("morphe_music_smart_downloads_tab_tracks"), null);
+        Button btnOverview = CustomDialog.createButton(context, str("morphe_music_smart_downloads_tab_overview"), null);
+        Button btnActivity = CustomDialog.createButton(context, str("morphe_music_smart_downloads_tab_activity"), null);
+        Button btnInsights = CustomDialog.createButton(context, str("morphe_music_smart_downloads_tab_insights"), null);
+
+        for (Button tab : new Button[]{btnTracks, btnOverview, btnActivity, btnInsights}) {
+            tabRow.addView(tab);
+            ((LinearLayout.LayoutParams) tab.getLayoutParams()).setMarginEnd(Dim.dp8);
+        }
 
         Runnable updateTabUi = () -> {
             final boolean isTracks = state[0] == TAB_TRACKS;
@@ -224,10 +214,10 @@ public class SmartDownloadsStatusPreference extends SmartDownloadsPreference {
             listView.setVisibility(isTracks ? View.VISIBLE : View.GONE);
             infoScroll.setVisibility(isTracks ? View.GONE : View.VISIBLE);
 
-            styleTabBtn(context, btnTracks, state[0] == TAB_TRACKS);
-            styleTabBtn(context, btnOverview, state[0] == TAB_OVERVIEW);
-            styleTabBtn(context, btnActivity, state[0] == TAB_ACTIVITY);
-            styleTabBtn(context, btnInsights, state[0] == TAB_INSIGHTS);
+            CustomDialog.setButtonColors(btnTracks, state[0] == TAB_TRACKS);
+            CustomDialog.setButtonColors(btnOverview, state[0] == TAB_OVERVIEW);
+            CustomDialog.setButtonColors(btnActivity, state[0] == TAB_ACTIVITY);
+            CustomDialog.setButtonColors(btnInsights, state[0] == TAB_INSIGHTS);
 
             if (isTracks) {
                 refreshTracks.run();
@@ -262,11 +252,7 @@ public class SmartDownloadsStatusPreference extends SmartDownloadsPreference {
             listView.startLayoutAnimation();
         });
 
-        searchBox.addTextChangedListener(new TextWatcher() {
-            @Override public void beforeTextChanged(CharSequence s, int a, int b, int c) {}
-            @Override public void onTextChanged(CharSequence s, int a, int b, int c) { refreshTracks.run(); }
-            @Override public void afterTextChanged(Editable s) {}
-        });
+        searchBox.addTextChangedListener((AfterTextChanged) s -> refreshTracks.run());
 
         listView.setOnItemClickListener((p, v, pos, id) -> {
             if (pos >= 0 && pos < displayed.size()) {
@@ -465,35 +451,7 @@ public class SmartDownloadsStatusPreference extends SmartDownloadsPreference {
         view.animate().alpha(1f).setDuration(TAB_FADE_MS).start();
     }
 
-    private static Button makeTabBtn(Context c, String title) {
-        Button b = new Button(c);
-        b.setText(title);
-        b.setAllCaps(false);
-        b.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
-        b.setTextColor(Color.WHITE);
-        b.setBackgroundColor(Color.TRANSPARENT);
-        return b;
-    }
-
-    private static void styleTabBtn(Context c, Button b, final boolean active) {
-        b.setTextColor(active ? COLOR_ACCENT_GREEN : Color.WHITE);
-        if (active) {
-            GradientDrawable pill = new GradientDrawable();
-            pill.setColor(COLOR_SURFACE_DARK);
-            pill.setCornerRadius(dp(c, SORT_RADIUS_DP));
-            b.setBackground(pill);
-        } else {
-            b.setBackgroundColor(Color.TRANSPARENT);
-        }
-    }
-
-    private static int dp(Context c, final int dp) {
-        return (int) TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, dp, c.getResources().getDisplayMetrics());
-    }
-
-    private static final class TrackAdapter extends BaseAdapter {
-        private final Context context;
-        private final List<SmartDownloadTrack> tracks;
+    private static final class TrackAdapter extends ArrayAdapter<SmartDownloadTrack> {
         private final SmartDownloadsManager manager;
         /**
          * Covers that were read, or null for tracks without a cover, so the list scrolls without reading them again.
@@ -501,39 +459,34 @@ public class SmartDownloadsStatusPreference extends SmartDownloadsPreference {
         private final Map<String, Bitmap> thumbnails = new HashMap<>();
 
         TrackAdapter(Context context, List<SmartDownloadTrack> tracks, SmartDownloadsManager manager) {
-            this.context = context;
-            this.tracks = tracks;
+            super(context, 0, tracks);
             this.manager = manager;
         }
 
-        @Override public int getCount() { return tracks.size(); }
-        @Override public Object getItem(final int pos) { return tracks.get(pos); }
-        @Override public long getItemId(final int pos) { return pos; }
-
+        @NonNull
         @Override
-        public View getView(final int position, View convertView, ViewGroup parent) {
+        public View getView(final int position, @Nullable View convertView, @NonNull ViewGroup parent) {
+            Context context = getContext();
             LinearLayout row = new LinearLayout(context);
             row.setOrientation(LinearLayout.HORIZONTAL);
             row.setGravity(Gravity.CENTER_VERTICAL);
-            row.setPadding(dp(context, 6), dp(context, 8), dp(context, 6), dp(context, 8));
+            row.setPadding(Dim.dp6, Dim.dp8, Dim.dp6, Dim.dp8);
 
-            SmartDownloadTrack t = tracks.get(position);
+            SmartDownloadTrack t = getItem(position);
             final int threshold = SmartDownloadsManager.getPlayThreshold();
 
             ImageView thumb = new ImageView(context);
-            final int size = dp(context, THUMB_SIZE_DP);
+            final int size = Dim.dp(THUMB_SIZE_DP);
             LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(size, size);
-            lp.setMarginEnd(dp(context, 10));
+            lp.setMarginEnd(Dim.dp10);
             thumb.setLayoutParams(lp);
             thumb.setScaleType(ImageView.ScaleType.CENTER_CROP);
-            GradientDrawable bg = new GradientDrawable();
-            bg.setColor(COLOR_SURFACE_DARK);
-            bg.setCornerRadius(dp(context, THUMB_RADIUS_DP));
-            thumb.setBackground(bg);
+            thumb.setBackground(CustomDialog.createRoundedBackground(
+                    THUMB_RADIUS_DP, ThemeUtils.getDialogFaintColor()));
             thumb.setClipToOutline(true);
 
             Bitmap thumbnail = getThumbnail(t.videoId);
-            if (thumbnail != null) thumb.setImageBitmap(thumbnail);
+            if (thumbnail != null) thumb.setImageBitmap(ThemeFilterPatch.getWindowArtwork(thumbnail));
             row.addView(thumb);
 
             LinearLayout col = new LinearLayout(context);
@@ -542,7 +495,7 @@ public class SmartDownloadsStatusPreference extends SmartDownloadsPreference {
 
             TextView title = new TextView(context);
             title.setText(t.displayName());
-            title.setTextColor(Color.WHITE);
+            title.setTextColor(ThemeUtils.getDialogTextColor());
             title.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
             title.setTypeface(Typeface.DEFAULT_BOLD);
             title.setMaxLines(2);
@@ -566,7 +519,7 @@ public class SmartDownloadsStatusPreference extends SmartDownloadsPreference {
             final int color = !t.failureReason.isEmpty() ? COLOR_ACCENT_RED
                     : (t.isDownloading ? COLOR_ACCENT_BLUE
                     : (t.isEvictionProtected() ? COLOR_ACCENT_AMBER
-                    : (t.isCached ? COLOR_ACCENT_GREEN : COLOR_MUTED_TEXT)));
+                    : (t.isCached ? COLOR_ACCENT_GREEN : ThemeUtils.getDialogSecondaryTextColor())));
             sub.setTextColor(color);
             sub.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11);
             col.addView(sub);

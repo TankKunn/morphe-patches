@@ -22,7 +22,7 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.WeakHashMap;
 
-import app.morphe.extension.music.patches.sonos.SonosCastPatch;
+import app.morphe.extension.music.patches.casting.CastingPatch;
 import app.morphe.extension.music.settings.Settings;
 import app.morphe.extension.shared.Logger;
 import app.morphe.extension.shared.Utils;
@@ -111,7 +111,7 @@ public final class SmartLoudnessPatch {
                 || Settings.SMART_LOUDNESS_SONG_BOOST.key.equals(key)
                 || Settings.CROSSFADE_ENABLED.key.equals(key)
                 || Settings.DISABLE_LOUDNESS_NORMALIZATION.key.equals(key)
-                || Settings.SONOS_CAST.key.equals(key)) {
+                || Settings.CASTING.key.equals(key)) {
             refreshOutputs();
         }
     };
@@ -126,7 +126,7 @@ public final class SmartLoudnessPatch {
     private static boolean canAdjust() {
         return Settings.SMART_LOUDNESS.get()
                 && !Settings.DISABLE_LOUDNESS_NORMALIZATION.get()
-                && !SonosCastPatch.isStreamingToSpeaker();
+                && !CastingPatch.isStreamingToSpeaker();
     }
 
     public static int target() {
@@ -201,9 +201,9 @@ public final class SmartLoudnessPatch {
 
     /**
      * Injection point.
-     * Called from the Sonos Cast patch when the speaker connects or disconnects.
+     * Called from the Casting patch when the speaker connects or disconnects.
      */
-    public static void onSonosRouteChanged() {
+    public static void onSpeakerRouteChanged() {
         if (!Settings.SMART_LOUDNESS.get()) return;
         Utils.runOnMainThread(SmartLoudnessPatch::refreshOutputs);
     }
@@ -494,7 +494,7 @@ public final class SmartLoudnessPatch {
         }
 
         boolean writeVolume() {
-            if (SonosCastPatch.setVolume(track, pendingVolume) != AudioTrack.SUCCESS) return false;
+            if (CastingPatch.setVolume(track, pendingVolume) != AudioTrack.SUCCESS) return false;
             appliedVolume = pendingVolume;
             return true;
         }
@@ -510,7 +510,7 @@ public final class SmartLoudnessPatch {
             final float boostDb = songBoostDb(songBoostPercent());
             songBoostGainMb = Build.VERSION.SDK_INT >= Build.VERSION_CODES.P
                     && !postGainUnavailable && track.getChannelCount() <= 2 ? Math.round(boostDb * 100.0f) : 0;
-            // Keep target attenuation with post-gain. Otherwise use the standard
+            // Keep target attenuation with post-gain. Otherwise, use the standard
             // Smart Loudness path, including its combined boost on unsupported sessions.
             final float volumeAdjustmentDb = songBoostGainMb > 0 ? adjustmentDb : adjustmentDb + boostDb;
             volumeScale = dbToLinear(Math.min(0.0f, volumeAdjustmentDb));
@@ -627,16 +627,16 @@ public final class SmartLoudnessPatch {
                 if (effect instanceof LoudnessEnhancer && !clearEffect()) return false;
                 final boolean checkGain = effect == null || gainMb == songBoostGainMb;
                 if (effect == null) {
-                    final DynamicsProcessing.Config config = new DynamicsProcessing.Config.Builder(
+                    DynamicsProcessing.Config config = new DynamicsProcessing.Config.Builder(
                             DynamicsProcessing.VARIANT_FAVOR_FREQUENCY_RESOLUTION,
                             Objects.requireNonNull(track).getChannelCount(),
                             false, 0, false, 0, false, 0, true).build();
                     effect = new DynamicsProcessing(0, sessionId, config);
                 }
-                final DynamicsProcessing dynamics = (DynamicsProcessing) effect;
+                DynamicsProcessing dynamics = (DynamicsProcessing) effect;
                 if (dynamics.hasControl()) {
                     final float gainDb = gainMb / 100.0f;
-                    final DynamicsProcessing.Limiter limiter = new DynamicsProcessing.Limiter(
+                    DynamicsProcessing.Limiter limiter = new DynamicsProcessing.Limiter(
                             true, true, 0, 1.0f, 60.0f, 10.0f, LIMITER_THRESHOLD_DB, 0.0f);
                     limiter.setPostGain(gainDb);
                     dynamics.setLimiterAllChannelsTo(limiter);
@@ -659,7 +659,7 @@ public final class SmartLoudnessPatch {
             final int channels = dynamics.getChannelCount();
             if (channels < 1 || channels > 2) return false;
             for (int channel = 0; channel < channels; channel++) {
-                final DynamicsProcessing.Limiter limiter = dynamics.getLimiterByChannelIndex(channel);
+                DynamicsProcessing.Limiter limiter = dynamics.getLimiterByChannelIndex(channel);
                 if (!limiter.isInUse() || !limiter.isEnabled() || limiter.getLinkGroup() != 0
                         || limiter.getThreshold() != LIMITER_THRESHOLD_DB
                         || limiter.getPostGain() != gainDb

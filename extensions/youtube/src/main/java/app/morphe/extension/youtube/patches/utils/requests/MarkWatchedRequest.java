@@ -26,7 +26,7 @@ import app.morphe.extension.shared.innertube.utils.AuthUtils;
 import app.morphe.extension.shared.requests.Requester;
 
 /**
- * Adds a video to the watch history of the account, as if it was watched to the end,
+ * Adds a video to the watch history of the account, as if it was watched to the end or to a given position,
  * the same way as the {@code --mark-watched} option of yt-dlp.
  */
 public final class MarkWatchedRequest {
@@ -52,7 +52,7 @@ public final class MarkWatchedRequest {
     }
 
     public static void markWatched(String videoId) {
-        markWatched(videoId, null);
+        markWatched(videoId, -1L, null);
     }
 
     /**
@@ -60,6 +60,17 @@ public final class MarkWatchedRequest {
      *                 or not at all if no account is signed in.
      */
     public static void markWatched(String videoId, @Nullable Consumer<Boolean> onResult) {
+        markWatched(videoId, -1L, onResult);
+    }
+
+    /**
+     * Adds a video to the watch history of the account at the given playback position.
+     *
+     * @param positionMillis Playback position in milliseconds, or negative to report the video as watched to the end.
+     * @param onResult       Called on the main thread with whether the video was added to the watch history,
+     *                       or not at all if no account is signed in.
+     */
+    public static void markWatched(String videoId, long positionMillis, @Nullable Consumer<Boolean> onResult) {
         Objects.requireNonNull(videoId);
         if (AuthUtils.isNotLoggedIn()) {
             Logger.printDebug(() -> "Not logged in, not marking as watched: " + videoId);
@@ -68,7 +79,7 @@ public final class MarkWatchedRequest {
         // The headers of the account that is signed in now, not when the request runs.
         Map<String, String> authHeaders = AuthUtils.getRequestHeader();
         Utils.runOnBackgroundThread(() -> {
-            final boolean marked = sendRequest(videoId, authHeaders);
+            final boolean marked = sendRequest(videoId, positionMillis, authHeaders);
             if (onResult != null) {
                 Utils.runOnMainThread(() -> onResult.accept(marked));
             }
@@ -78,23 +89,16 @@ public final class MarkWatchedRequest {
     /**
      * @return If the video was added to the watch history.
      */
-    private static boolean sendRequest(String videoId, Map<String, String> authHeaders) {
+    private static boolean sendRequest(String videoId, long positionMillis, Map<String, String> authHeaders) {
         Utils.verifyOffMainThread();
 
         try {
-            byte[] requestBody = PlaylistRoutes.videoBody(videoId);
-            HttpURLConnection connection = PlaylistRoutes.getConnection(
-                    PlaylistRoutes.GET_PLAYBACK_TRACKING, authHeaders);
-            connection.setFixedLengthStreamingMode(requestBody.length);
-            connection.getOutputStream().write(requestBody);
-
-            final int responseCode = connection.getResponseCode();
-            if (responseCode != Requester.HTTP_STATUS_CODE_SUCCESS) {
-                Logger.printInfo(() -> "Playback tracking failed with code: " + responseCode);
+            JSONObject player = PlaylistRoutes.sendOrThrow(PlaylistRoutes.GET_PLAYBACK_TRACKING,
+                    PlaylistRoutes.videoBody(videoId), authHeaders, "Playback tracking");
+            if (player == null) {
                 return false;
             }
 
-            JSONObject player = Requester.parseJSONObjectAndDisconnect(connection);
             JSONObject playbackTracking = player.optJSONObject("playbackTracking");
             if (playbackTracking == null) {
                 Logger.printInfo(() -> "No playback tracking: " + videoId);
@@ -108,8 +112,8 @@ public final class MarkWatchedRequest {
             String cpn = createCpn();
 
             // The playback report starts the playback, the watch time report adds it to the watch history.
-            if (sendReport(getBaseUrl(playbackTracking, "videostatsPlaybackUrl"), false, cpn, videoLength, authHeaders)
-                    && sendReport(getBaseUrl(playbackTracking, "videostatsWatchtimeUrl"), true, cpn, videoLength, authHeaders)) {
+            if (sendReport(getBaseUrl(playbackTracking, "videostatsPlaybackUrl"), false, cpn, videoLength, positionMillis, authHeaders)
+                    && sendReport(getBaseUrl(playbackTracking, "videostatsWatchtimeUrl"), true, cpn, videoLength, positionMillis, authHeaders)) {
                 Logger.printDebug(() -> "Marked as watched: " + videoId);
                 return true;
             }
@@ -119,6 +123,25 @@ public final class MarkWatchedRequest {
         return false;
     }
 
+    /**
+     * @param videoLengthSeconds The length of the video, or 0 if unknown.
+     * @param positionMillis     Playback position, or negative for right before the end of the video.
+     * @return The playback position to report in seconds, within the length of the video.
+     */
+    static double resolveReportPositionSeconds(double videoLengthSeconds, long positionMillis) {
+        double length = videoLengthSeconds > 0 ? videoLengthSeconds : FALLBACK_LENGTH_SECONDS;
+        double maxPosition = Math.max(0.0, length - 1.0);
+        if (positionMillis < 0L) {
+            return maxPosition;
+        }
+        double requested = positionMillis / 1000.0;
+        if (videoLengthSeconds <= 0) {
+            return Math.max(FALLBACK_LENGTH_SECONDS, requested);
+        }
+        double minPosition = Math.min(FALLBACK_LENGTH_SECONDS, maxPosition);
+        return Math.max(minPosition, Math.min(requested, maxPosition));
+    }
+
     @Nullable
     private static String getBaseUrl(JSONObject playbackTracking, String key) {
         JSONObject url = playbackTracking.optJSONObject(key);
@@ -126,13 +149,15 @@ public final class MarkWatchedRequest {
     }
 
     /**
-     * @param isWatchTime If the report is the watch time report, which needs the watched range.
-     * @param cpn         The playback nonce, the same for both reports.
-     * @param videoLength The length of the video in seconds from the player response, or 0 if unknown.
+     * @param isWatchTime    If the report is the watch time report, which needs the watched range.
+     * @param cpn            The playback nonce, the same for both reports.
+     * @param videoLength    The length of the video in seconds from the player response, or 0 if unknown.
+     * @param positionMillis Playback position in milliseconds, or negative to report right before the end.
      * @return If the report was sent.
      */
     private static boolean sendReport(@Nullable String baseUrl, boolean isWatchTime, String cpn,
-                                      double videoLength, Map<String, String> authHeaders) throws Exception {
+                                      double videoLength, long positionMillis,
+                                      Map<String, String> authHeaders) throws Exception {
         if (baseUrl == null || baseUrl.isEmpty()) {
             Logger.printInfo(() -> "No report url, watch time: " + isWatchTime);
             return false;
@@ -144,16 +169,19 @@ public final class MarkWatchedRequest {
             parameters.put(name, uri.getQueryParameter(name));
         }
 
-        // Right before the end of the video.
-        double length = videoLength > 0 ? videoLength : FALLBACK_LENGTH_SECONDS;
+        double length = videoLength;
         try {
             String lengthParameter = parameters.get("len");
             if (lengthParameter != null) {
-                length = Double.parseDouble(lengthParameter);
+                double parsed = Double.parseDouble(lengthParameter);
+                if (parsed > 0) {
+                    length = parsed;
+                }
             }
-        } catch (NumberFormatException ignored) {
+        } catch (NumberFormatException ex) {
+            Logger.printDebug(() -> "sendReport failure", ex);
         }
-        String position = String.valueOf(Math.max(0, length - 1));
+        String position = String.valueOf(resolveReportPositionSeconds(length, positionMillis));
 
         parameters.put("ver", "2");
         parameters.put("cpn", cpn);
@@ -173,12 +201,7 @@ public final class MarkWatchedRequest {
         HttpURLConnection connection = Requester.openConnection(builder.build().toString());
         try {
             connection.setRequestProperty("User-Agent", PlaylistRoutes.getUserAgent());
-            for (Map.Entry<String, String> header : authHeaders.entrySet()) {
-                String value = header.getValue();
-                if (value != null && !value.isEmpty()) {
-                    connection.setRequestProperty(header.getKey(), value);
-                }
-            }
+            Requester.setHeaders(connection, authHeaders);
             connection.setUseCaches(false);
             connection.setConnectTimeout(CONNECTION_TIMEOUT_MILLISECONDS);
             connection.setReadTimeout(CONNECTION_TIMEOUT_MILLISECONDS);

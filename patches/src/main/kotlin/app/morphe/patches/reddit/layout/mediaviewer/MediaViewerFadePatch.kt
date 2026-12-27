@@ -40,7 +40,7 @@ val mediaViewerFadePatch = patch(
 
     execute {
         if (!is_2026_24_0_or_greater) {
-            return@execute Logger.getLogger(this::class.java.name).warning(
+            return@execute Logger.getLogger(this::class.java.name).info(
                 "'Media viewer fade' requires Reddit 2026.24.0+"
             )
         }
@@ -115,7 +115,7 @@ val mediaViewerFadePatch = patch(
                 addInstructions(
                     index,
                     """
-                        invoke-static/range { v$alphaRegister .. v$alphaRegister }, $EXTENSION_CLASS->scaleFadeAlpha(F)F
+                        invoke-static { v$alphaRegister }, $EXTENSION_CLASS->scaleFadeAlpha(F)F
                         move-result v$alphaRegister
                     """
                 )

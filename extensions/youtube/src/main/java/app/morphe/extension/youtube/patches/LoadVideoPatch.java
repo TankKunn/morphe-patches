@@ -14,11 +14,13 @@ import android.content.Context;
 import android.content.Intent;
 import android.net.Uri;
 
-import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
+
+import com.google.protobuf.MessageLite;
 
 import java.lang.ref.WeakReference;
 import java.util.HashMap;
+import java.util.Map;
 import java.util.Objects;
 import java.util.function.Consumer;
 
@@ -66,6 +68,11 @@ public final class LoadVideoPatch {
      */
     private static final long RELOAD_VIDEO_DELAY_MILLISECONDS = 500;
 
+    /**
+     * How long to wait before checking again if the player is still being dismissed.
+     */
+    private static final long DISMISS_CHECK_DELAY_MILLISECONDS = 100;
+
     private static WeakReference<PlayerInterface> playerInterfaceRef = new WeakReference<>(null);
 
     private static WeakReference<InlinePlaybackInterface> inlinePlaybackInterfaceRef = new WeakReference<>(null);
@@ -86,14 +93,14 @@ public final class LoadVideoPatch {
     /**
      * Injection point.
      */
-    public static void initialize(@NonNull PlayerInterface playerInterfaceInit) {
+    public static void initialize(PlayerInterface playerInterfaceInit) {
         playerInterfaceRef = new WeakReference<>(Objects.requireNonNull(playerInterfaceInit));
     }
 
     /**
      * Injection point.
      */
-    public static void initializeInlinePlayback(@NonNull InlinePlaybackInterface inlinePlaybackInterface) {
+    public static void initializeInlinePlayback(InlinePlaybackInterface inlinePlaybackInterface) {
         inlinePlaybackInterfaceRef = new WeakReference<>(Objects.requireNonNull(inlinePlaybackInterface));
     }
 
@@ -220,7 +227,10 @@ public final class LoadVideoPatch {
 
     private static boolean openUrl(String url, boolean closeCurrentPlayer, @Nullable Runnable onDispatch) {
         if (closeCurrentPlayer) {
-            RememberPlaybackSpeedPatch.preservePlaybackParametersForReload();
+            // Another video, such as one opened in Ghost mode, starts at the default speed.
+            if (VideoInformation.getStartingOrPlayingVideoId().equals(Uri.parse(url).getQueryParameter("v"))) {
+                RememberPlaybackSpeedPatch.preservePlaybackParametersForReload();
+            }
 
             PlayerInterface playerInterface = getPlayerInterface();
             if (playerInterface != null) {
@@ -232,22 +242,63 @@ public final class LoadVideoPatch {
             }
         }
 
-        // A video opened while the miniplayer is being dismissed starts behind the dismissed player,
-        // and the screen stays covered by the scrim of the player. Open it once the dismiss ends.
-        if (PlayerType.getCurrent() == PlayerType.WATCH_WHILE_SLIDING_MINIMIZED_DISMISSED) {
-            Logger.printDebug(() -> "Opening once the player is dismissed: " + url);
-            PlayerType.getOnChange().addObserver(new Consumer<>() {
-                @Override
-                public void accept(PlayerType type) {
-                    PlayerType.getOnChange().removeObserver(this);
-                    // Not while the player changes its state.
-                    Utils.runOnMainThreadDelayed(() -> openUrlNow(url, onDispatch), 0);
-                }
-            });
-            return true;
+        return runAfterDismiss(() -> openUrlNow(url, onDispatch)) || openUrlNow(url, onDispatch);
+    }
+
+    /**
+     * A video opened while the player is being dismissed starts behind the dismissed player, and the screen
+     * stays covered by the scrim of the player, which takes all the touches. Opens it once the dismiss ends.
+     * Must be called from the main thread.
+     *
+     * @return If the player is being dismissed, and the video is opened later.
+     */
+    private static boolean runAfterDismiss(Runnable openVideo) {
+        PlayerType type = PlayerType.getCurrent();
+        if (type != PlayerType.WATCH_WHILE_SLIDING_MINIMIZED_DISMISSED
+                && type != PlayerType.WATCH_WHILE_SLIDING_FULLSCREEN_DISMISSED
+                && !MinimalMiniplayerPatch.isBarClosing()) {
+            return false;
         }
 
-        return openUrlNow(url, onDispatch);
+        Utils.runOnMainThreadDelayed(() -> {
+            if (!runAfterDismiss(openVideo)) {
+                // The dismissed player is minimized again for a few frames before it is closed.
+                Utils.runOnMainThreadDelayed(openVideo, DISMISS_CHECK_DELAY_MILLISECONDS);
+            }
+        }, DISMISS_CHECK_DELAY_MILLISECONDS);
+        return true;
+    }
+
+    /**
+     * Injection point.
+     * Called when the app opens a regular video, such as a video of the feed that was tapped.
+     *
+     * @return If the video is opened later, as the player is being dismissed.
+     */
+    public static boolean openVideoAfterDismiss(@Nullable MessageLite command, @Nullable Map<String, Object> context) {
+        try {
+            if (command == null || !Utils.isCurrentlyOnMainThread()) return false;
+
+            if (runAfterDismiss(() -> {
+                Logger.printDebug(() -> "Opening the video tapped during the dismiss, player: " + PlayerType.getCurrent());
+                CommandRouterPatch.executeCommand(command.toByteArray(),
+                        context == null ? new HashMap<>() : new HashMap<>(context));
+            })) {
+                Logger.printDebug(() -> "Video is opened once the player is dismissed");
+                return true;
+            }
+        } catch (Exception ex) {
+            Logger.printException(() -> "openVideoAfterDismiss failure", ex);
+        }
+        return false;
+    }
+
+    /**
+     * @return If the app is on screen, and a video can start now.
+     */
+    static boolean isAppShown() {
+        Activity activity = Utils.getActivity();
+        return activity != null && activity.getWindow().getDecorView().isShown();
     }
 
     private static boolean openUrlNow(String url, @Nullable Runnable onDispatch) {
@@ -284,9 +335,7 @@ public final class LoadVideoPatch {
             if (command != null) {
                 // Android blocks opening links while the app is in the background, such as when
                 // a queued video starts. The app runs the command once it is shown again.
-                Activity activity = Utils.getActivity();
-                final boolean appShown = activity != null && activity.getWindow().getDecorView().isShown();
-                if (CommandRouterPatch.executeCommand(command.build().toByteArray(), new HashMap<>(), !appShown)) {
+                if (CommandRouterPatch.executeCommand(command.build().toByteArray(), new HashMap<>(), !isAppShown())) {
                     Logger.printDebug(() -> "Opened: " + url);
                     return true;
                 }

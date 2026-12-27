@@ -12,7 +12,10 @@ package app.morphe.extension.youtube.patches.components;
 
 import java.util.List;
 
+import app.morphe.extension.shared.Logger;
 import app.morphe.extension.shared.Utils;
+import app.morphe.extension.shared.innertube.utils.ProtoPath;
+import app.morphe.extension.shared.patches.RenderNextElementsPatch;
 import app.morphe.extension.shared.patches.components.BufferAsciiStrings;
 import app.morphe.extension.shared.patches.components.ByteArrayFilterGroup;
 import app.morphe.extension.shared.patches.components.ByteArrayFilterGroupList;
@@ -29,18 +32,6 @@ import app.morphe.extension.youtube.shared.ShortsPlayerState;
 
 @SuppressWarnings("unused")
 public final class PlayerFlyoutMenuComponentsFilter extends Filter {
-
-    public static final class HideAmbientModeFlyoutMenuAvailability implements Setting.Availability {
-        @Override
-        public boolean isAvailable() {
-            return !Settings.DISABLE_AMBIENT_MODE.get() && !Settings.HIDE_SETTINGS_BUTTON.get();
-        }
-
-        @Override
-        public List<Setting<?>> getParentSettings() {
-            return List.of(Settings.DISABLE_AMBIENT_MODE, Settings.HIDE_SETTINGS_BUTTON);
-        }
-    }
 
     public static final class HideAudioTrackFlyoutMenuAvailability implements Setting.Availability {
         @Override
@@ -97,6 +88,12 @@ public final class PlayerFlyoutMenuComponentsFilter extends Filter {
         }
     }
 
+    /**
+     * Path of the divider flag in the element of a menu item (overflow_menu_item.e). The divider item
+     * has the flag instead of the icon and text of an item, and draws the divider component (divider.e).
+     */
+    private static final int[] MENU_ITEM_DIVIDER_PATH = {1, 168777401, 5, 407694004, 15};
+
     private static boolean topFlyoutMenuVisible;
 
     private final StringFilterGroup audioTrackMenuFooter;
@@ -118,6 +115,15 @@ public final class PlayerFlyoutMenuComponentsFilter extends Filter {
             null,
             "quality_sheet_header",
             "quick_quality_sheet_content"
+    );
+    /**
+     * Speed item of the video player menu. The quality item of downloaded videos is disabled
+     * and has no quality sheet, while live streams have no speed item.
+     */
+    private final ByteArrayFilterGroup videoPlayerSettingsSpeedButton = new ByteArrayFilterGroup(
+            null,
+            "playback_rate_selector_menu_sheet",
+            "playback_speed_sheet_content"
     );
 
 
@@ -291,12 +297,19 @@ public final class PlayerFlyoutMenuComponentsFilter extends Filter {
                 return false; // Overflow menu is always the start of the path.
             }
 
+            if (RenderNextElementsPatch.isRenderNextContext(contextInterface) && isMenuItemDivider(buffer)) {
+                // RenderNext only has the root, whose buffer is the whole element. The divider item is then
+                // drawn with Litho, and its divider component is hidden there.
+                return true;
+            }
+
             // Verify that the open flyout menu is the first one and not the 'others'
-            // one, by checking the filtering of its first button (quality menu).
+            // one, by checking the filtering of its quality or speed button.
             // The path already starts with the overflow menu item, while the buffer
             // does not always contain it (20.21 keeps it in a separate buffer).
             boolean videoPlayerFlyout = PlayerType.getCurrent().isMaximizedOrFullscreen()
-                    && videoPlayerSettingsQualityButton.check(buffer).isFiltered();
+                    && (videoPlayerSettingsQualityButton.check(buffer).isFiltered()
+                    || videoPlayerSettingsSpeedButton.check(buffer).isFiltered());
             boolean shortsPlayerFlyout = ShortsPlayerState.isOpen()
                     && shortsPlayerSettingsCaptionsButton.check(buffer).isFiltered();
             if (videoPlayerFlyout || shortsPlayerFlyout) {
@@ -325,6 +338,20 @@ public final class PlayerFlyoutMenuComponentsFilter extends Filter {
             return flyoutMenuBufferGroupList.check(buffer).isFiltered();
         }
 
+        return false;
+    }
+
+    /**
+     * @param element The bytes of a menu item element (overflow_menu_item.e).
+     * @return If the element is the divider item, by its divider flag.
+     */
+    private static boolean isMenuItemDivider(byte[] element) {
+        try {
+            final int index = ProtoPath.findVarint(element, MENU_ITEM_DIVIDER_PATH);
+            return index >= 0 && element[index] != 0;
+        } catch (Exception ex) {
+            Logger.printException(() -> "isMenuItemDivider failure", ex);
+        }
         return false;
     }
 

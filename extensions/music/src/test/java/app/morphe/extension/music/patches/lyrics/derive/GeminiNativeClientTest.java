@@ -16,6 +16,14 @@ import org.junit.Test;
 public class GeminiNativeClientTest {
 
     @Test
+    public void generateContentUrlUsesV1betaModelsModelGenerateContent() {
+        assertEquals("https://generativelanguage.googleapis.com/v1beta/models/gemini-flash-latest:generateContent",
+                GeminiNativeClient.INSTANCE.requestUrl(
+                        "https://generativelanguage.googleapis.com/v1beta",
+                        GeminiNativeClient.normalizeModel("models/gemini-flash-latest")));
+    }
+
+    @Test
     public void normalizeModelStripsModelsPrefix() {
         assertEquals("gemini-2.5-flash", GeminiNativeClient.normalizeModel(" models/gemini-2.5-flash "));
         assertEquals("gemini-2.5-flash", GeminiNativeClient.normalizeModel("gemini-2.5-flash"));
@@ -39,9 +47,9 @@ public class GeminiNativeClientTest {
 
     @Test
     public void reasoningEffortsExposeXhighOnlyWhenSupported() {
-        assertFalse(GeminiNativeClient.reasoningEfforts("gemini-2.5-flash").length == 4
-                && "xhigh".equals(GeminiNativeClient.reasoningEfforts("gemini-2.5-flash")[3]));
-        assertTrue(contains(GeminiNativeClient.reasoningEfforts("gemini-3-neon"), "xhigh"));
+        assertFalse(GeminiNativeClient.INSTANCE.reasoningEfforts("gemini-2.5-flash").length == 4
+                && "xhigh".equals(GeminiNativeClient.INSTANCE.reasoningEfforts("gemini-2.5-flash")[3]));
+        assertTrue(contains(GeminiNativeClient.INSTANCE.reasoningEfforts("gemini-3-neon"), "xhigh"));
     }
 
     private static boolean contains(String[] values, String wanted) {

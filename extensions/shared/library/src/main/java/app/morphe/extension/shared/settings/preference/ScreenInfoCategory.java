@@ -9,7 +9,6 @@ package app.morphe.extension.shared.settings.preference;
 
 import static app.morphe.extension.shared.StringRef.str;
 
-import android.app.Dialog;
 import android.content.Context;
 import android.graphics.Typeface;
 import android.text.Spanned;
@@ -18,14 +17,11 @@ import android.preference.Preference;
 import android.preference.PreferenceCategory;
 import android.text.Html;
 import android.text.SpannableString;
-import android.text.Spanned;
-import android.text.method.LinkMovementMethod;
 import android.text.style.URLSpan;
 import android.util.AttributeSet;
 import android.view.View;
 import android.view.ViewGroup;
 import android.widget.LinearLayout;
-import android.widget.ScrollView;
 import android.widget.TextView;
 
 import app.morphe.extension.shared.Utils;
@@ -40,20 +36,8 @@ import app.morphe.extension.shared.ui.Dim;
 @SuppressWarnings({"unused", "deprecation"})
 public class ScreenInfoCategory extends PreferenceCategory {
 
-    public ScreenInfoCategory(Context context, AttributeSet attrs, int defStyleAttr, int defStyleRes) {
-        super(context, attrs, defStyleAttr, defStyleRes);
-    }
-
-    public ScreenInfoCategory(Context context, AttributeSet attrs, int defStyleAttr) {
-        super(context, attrs, defStyleAttr);
-    }
-
     public ScreenInfoCategory(Context context, AttributeSet attrs) {
         super(context, attrs);
-    }
-
-    public ScreenInfoCategory(Context context) {
-        super(context);
     }
 
     public void showDialog(Context context, CharSequence title) {
@@ -70,11 +54,10 @@ public class ScreenInfoCategory extends PreferenceCategory {
         CustomDialog customDialog = new CustomDialog.Builder(context)
                 .setTitle(title)
                 .setOkButton()
-                .setNeutralButton(linkPreference == null ? null : str("gms_core_dialog_open_website_text"),
+                .setNeutralButton(linkPreference == null ? null : str("microg_dialog_open_website_text"),
                         linkPreference == null ? null : () -> linkPreference
                                 .getOnPreferenceClickListener().onPreferenceClick(linkPreference))
                 .build();
-        Dialog dialog = customDialog.getDialog();
 
         LinearLayout content = new LinearLayout(context);
         content.setOrientation(LinearLayout.VERTICAL);
@@ -89,16 +72,8 @@ public class ScreenInfoCategory extends PreferenceCategory {
             content.addView(section, params);
         }
 
-        ScrollView scrollView = new ScrollView(context);
-        scrollView.setVerticalScrollBarEnabled(false);
-        scrollView.setOverScrollMode(View.OVER_SCROLL_NEVER);
-        scrollView.addView(content);
-
-        // Between the title and the buttons, which are the last child.
-        customDialog.addContent(scrollView,
-                new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1.0f));
-
-        dialog.show();
+        customDialog.addScrollableContent(content);
+        customDialog.show();
     }
 
     private static View createSection(Context context, Preference preference) {

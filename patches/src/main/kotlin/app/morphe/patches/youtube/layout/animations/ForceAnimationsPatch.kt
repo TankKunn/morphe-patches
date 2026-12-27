@@ -16,6 +16,8 @@ import app.morphe.patcher.util.addInstructionsAtControlFlowLabel
 import app.morphe.patcher.util.addMethod
 import app.morphe.patcher.util.registersUsed
 import app.morphe.patches.shared.misc.settings.preference.ListPreference
+import app.morphe.patches.shared.misc.settings.preference.SwitchPreference
+import app.morphe.patches.youtube.interaction.seekbar.smoothSeekbarPatch
 import app.morphe.patches.youtube.misc.extension.sharedExtensionPatch
 import app.morphe.patches.youtube.misc.playservice.is_20_41_or_greater
 import app.morphe.patches.youtube.misc.playservice.is_20_49_or_greater
@@ -62,19 +64,23 @@ val forceAnimationsPatch = patch(
     name = "Force animations",
     description = "Adds an option to always turn on or off the app animations " +
             "that YouTube can turn off, such as the player transitions, " +
-            "and to animate the floating menus.",
+            "to animate the floating menus and the cursor of the search bar, " +
+            "and to move the seekbar progress continuously while the video plays.",
 ) {
     dependsOn(
         sharedExtensionPatch,
         settingsPatch,
         versionCheckPatch,
+        // The seekbar progress moves continuously unless the animations are forced off.
+        smoothSeekbarPatch,
     )
 
     compatibleWith(COMPATIBILITY_YOUTUBE)
 
     execute {
         PreferenceScreen.APPEARANCE.addPreferences(
-            ListPreference("morphe_force_animations")
+            ListPreference("morphe_force_animations"),
+            SwitchPreference("morphe_animate_search_cursor", summary = true)
         )
 
         // The server can throttle or turn off each animation category, and then the app skips
@@ -170,12 +176,37 @@ val forceAnimationsPatch = patch(
         }
 
         FloatingMenuPopupWindowShowFingerprint.matchAll(1..2).forEach { match ->
+            // The view the popup is shown on is the button that opens the menu.
+            val showCall = match.instructionMatches[1]
+            val (showPopupRegister, anchorRegister) = showCall.instruction.registersUsed
+            match.method.addInstruction(
+                showCall.index,
+                "invoke-static { v$showPopupRegister, v$anchorRegister }, $EXTENSION_CLASS->" +
+                        "setFloatingMenuAnchor(Landroid/widget/PopupWindow;Landroid/view/View;)V"
+            )
+
             val constructorCall = match.instructionMatches.first()
             val popupRegister = constructorCall.instruction.registersUsed[0]
             match.method.addInstruction(
                 constructorCall.index + 1,
                 "invoke-static { v$popupRegister }, $EXTENSION_CLASS->" +
                         "setFloatingMenuAnimation(Landroid/widget/PopupWindow;)V"
+            )
+        }
+
+        // The cursor of the search bar blinks and jumps. It is drawn after the text instead,
+        // so it fades in and out, and moves to its new position while typing.
+        SearchEditTextFingerprint.classDef.apply {
+            addMethod(
+                name = "onDraw",
+                accessFlags = listOf(AccessFlags.PROTECTED, AccessFlags.FINAL),
+                returnType = "V",
+                parameters = listOf("Landroid/graphics/Canvas;"),
+                smali = """
+                    invoke-super { p0, p1 }, $superclass->onDraw(Landroid/graphics/Canvas;)V
+                    invoke-static { p0, p1 }, $EXTENSION_CLASS->drawSearchCursor(Landroid/widget/EditText;Landroid/graphics/Canvas;)V
+                    return-void
+                """
             )
         }
 

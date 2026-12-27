@@ -10,14 +10,13 @@ package app.morphe.extension.music.patches.lyrics;
 import android.media.MediaDescription;
 import android.media.session.MediaSession;
 
-import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 
 import java.util.List;
 
 import app.morphe.extension.music.patches.lyrics.model.TrackInfo;
-import app.morphe.extension.music.patches.lyrics.session.LockScreenLyrics;
 import app.morphe.extension.shared.Logger;
+import app.morphe.extension.shared.patches.MediaSessionPatch;
 
 /**
  * Reads the track that plays after a given one from the queue the app published to its own
@@ -40,8 +39,8 @@ final class SessionQueue {
      * id it is a repeat, any other value is only a title to prefetch.
      */
     @Nullable
-    static TrackInfo nextTrackOf(@NonNull String currentVideoId,
-                                 @NonNull String[] videoIdOut) {
+    static TrackInfo nextTrackOf(String currentVideoId,
+                                 String[] videoIdOut) {
         List<MediaSession.QueueItem> items = queueItems();
         if (items.isEmpty()) return null;
 
@@ -61,10 +60,9 @@ final class SessionQueue {
         return trackOf(next, videoIdOut);
     }
 
-    @NonNull
     private static List<MediaSession.QueueItem> queueItems() {
         try {
-            MediaSession session = LockScreenLyrics.mediaSession();
+            MediaSession session = MediaSessionPatch.getSession();
             if (session == null) return List.of();
             List<MediaSession.QueueItem> items = session.getController().getQueue();
             if (items == null || items.isEmpty()) {
@@ -82,7 +80,7 @@ final class SessionQueue {
 
     @Nullable
     private static TrackInfo trackOf(@Nullable MediaSession.QueueItem item,
-                                     @NonNull String[] videoIdOut) {
+                                     String[] videoIdOut) {
         if (item == null) return null;
 
         videoIdOut[0] = mediaIdOf(item);

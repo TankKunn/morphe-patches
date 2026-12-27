@@ -18,7 +18,6 @@ import android.view.ViewGroup;
 import android.widget.Button;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
-import android.widget.ScrollView;
 import android.widget.TextView;
 
 import androidx.annotation.Nullable;
@@ -48,20 +47,8 @@ public class VideoEffectCustomEffectsPreference extends Preference {
     private static final int DRAWABLE_DELETE_BOLD = ResourceUtils.getIdentifierOrThrow(
             ResourceType.DRAWABLE, "morphe_settings_search_remove_bold");
 
-    public VideoEffectCustomEffectsPreference(Context context, AttributeSet attrs, int defStyleAttr, int defStyleRes) {
-        super(context, attrs, defStyleAttr, defStyleRes);
-    }
-
-    public VideoEffectCustomEffectsPreference(Context context, AttributeSet attrs, int defStyleAttr) {
-        super(context, attrs, defStyleAttr);
-    }
-
     public VideoEffectCustomEffectsPreference(Context context, AttributeSet attrs) {
         super(context, attrs);
-    }
-
-    public VideoEffectCustomEffectsPreference(Context context) {
-        super(context);
     }
 
     @Override
@@ -81,13 +68,9 @@ public class VideoEffectCustomEffectsPreference extends Preference {
 
             LinearLayout rows = new LinearLayout(context);
             rows.setOrientation(LinearLayout.VERTICAL);
-            ScrollView scrollView = new ScrollView(context);
-            scrollView.addView(rows);
             addEffectRows(context, dialog, rows);
 
-            // Before the dialog buttons.
-            customDialog.addContent(scrollView,
-                    new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1.0f));
+            customDialog.addScrollableContent(rows);
 
             if (isDefaultEffectMissing()) {
                 Button restore = CustomDialog.createButton(context,
