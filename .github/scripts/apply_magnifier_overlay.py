@@ -74,7 +74,36 @@ def overlay_strings(source: str, destination: Path) -> None:
 
 
 def overlay_gradle_credentials(destination: Path) -> None:
+    """Point GitHub Packages credential lookups at the fork's CI secrets.
+
+    Older upstream settings.gradle.kts resolved the Morphe Gradle plugin from
+    maven.pkg.github.com and read GITHUB_ACTOR/GITHUB_TOKEN, which a fork
+    cannot use. Upstream moved the plugin to the Gradle Plugin Portal and
+    removed the repository block, so there is nothing to rewrite in that case.
+    When upstream does declare the registry, only the known credential
+    expressions are rewritten; an unknown or partial shape still fails loudly
+    so a credential change is never silently ignored.
+    """
     current = destination.read_text(encoding="utf-8")
+    markers = ("MORPHE_GPR_USER", "MORPHE_GPR_KEY")
+    present = tuple(marker for marker in markers if marker in current)
+    uses_github_packages = "GitHubPackages" in current or "maven.pkg.github.com" in current
+    if not uses_github_packages:
+        if present:
+            raise SystemExit(
+                "Fork package credential override found but upstream settings.gradle.kts "
+                "no longer declares the GitHub Packages registry; remove the override."
+            )
+        print("Upstream settings.gradle.kts no longer uses GitHub Packages; credentials overlay skipped.")
+        return
+    if present:
+        if len(present) != len(markers):
+            missing = ", ".join(marker for marker in markers if marker not in present)
+            raise SystemExit(
+                f"Partial fork package credential override in settings.gradle.kts (missing {missing}); "
+                "refusing an unsafe overlay."
+            )
+        return
     replacements = (
         (
             'username = providers.gradleProperty("gpr.user").getOrElse(System.getenv("GITHUB_ACTOR"))',
@@ -88,8 +117,6 @@ def overlay_gradle_credentials(destination: Path) -> None:
         ),
     )
     for old, new, marker in replacements:
-        if marker in current:
-            continue
         if old not in current:
             raise SystemExit(f"Upstream package credential expression changed; refusing to modify settings.gradle.kts ({marker}).")
         current = current.replace(old, new, 1)
