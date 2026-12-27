@@ -38,6 +38,25 @@ def validate_fork_policies() -> int:
                 file=sys.stderr,
             )
             return 1
+    settings_java = Path(
+        "extensions/youtube/src/main/java/app/morphe/extension/youtube/settings/Settings.java"
+    )
+    if settings_java.exists():
+        # The magnifier overlay injects four MAGNIFIER_* settings into
+        # upstream's Settings.java. A bad block boundary once duplicated
+        # hundreds of upstream declarations and only failed in the later
+        # Gradle compile; catch it during prepare instead.
+        names = re.findall(
+            r"(?m)^\s*public static final \w+(?:<[^>]+>)?\s+(\w+)\s*=",
+            settings_java.read_text(encoding="utf-8"),
+        )
+        duplicates = sorted({name for name in names if names.count(name) > 1})
+        if duplicates:
+            print(
+                "Duplicate Settings.java declarations: " + ", ".join(duplicates),
+                file=sys.stderr,
+            )
+            return 1
     return 0
 
 def main() -> int:
