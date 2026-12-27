@@ -1,3 +1,5 @@
+Personal development prerelease for this Morphe fork, including the YouTube video magnifier.
+
 ## [2.9.0-dev.3](https://github.com/MorpheApp/morphe-patches/compare/v2.9.0-dev.2...v2.9.0-dev.3) (2026-12-27)
 
 ### ✨ New Features
