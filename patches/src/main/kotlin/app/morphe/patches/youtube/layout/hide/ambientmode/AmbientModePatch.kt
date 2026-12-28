@@ -100,6 +100,21 @@ private const val EXTENSION_IS_AMBIENT_MODE_ENABLED =
     "$EXTENSION_CLASS->disableAmbientMode(Z)Z"
 
 /**
+ * `isAmbientModeFeatureFlagEnabled(true)` returns true while the fullscreen handoff toggle is on,
+ * whatever the player type. Otherwise it follows the disable Ambient mode gate.
+ */
+private const val EXTENSION_IS_AMBIENT_MODE_FEATURE_FLAG_ENABLED =
+    "Lapp/morphe/extension/youtube/ambientlight/FullscreenAmbientGate;->isYoutubeAmbientFeatureFlagEnabled(Z)Z"
+
+/**
+ * `isYoutubeAmbientRendererEnabled(true)` returns true while the fullscreen handoff toggle is on,
+ * whatever the player type, so YouTube's Ambient mode renderer is kept for fullscreen.
+ * Otherwise it follows the disable Ambient mode gate.
+ */
+private const val EXTENSION_IS_AMBIENT_MODE_RENDERER_ENABLED =
+    "Lapp/morphe/extension/youtube/ambientlight/FullscreenAmbientGate;->isYoutubeAmbientRendererEnabled(Z)Z"
+
+/**
  * CinematicContainerRenderer field 3 (presentation style) DYNAMIC_BLURRED:
  * the background takes the colors of the video.
  */
@@ -153,7 +168,8 @@ val ambientModePatch = patch(
                         SwitchPreference("morphe_enhanced_ambient_mode_readable_text", summary = true),
                         SwitchPreference("morphe_enhanced_ambient_mode_dim_while_scrolling", summary = true),
                         seekBarPreference("morphe_enhanced_ambient_mode_dim_duration", selectable = true),
-                        ListPreference("morphe_enhanced_ambient_mode_battery_saving")
+                        ListPreference("morphe_enhanced_ambient_mode_battery_saving"),
+                        SwitchPreference("morphe_enhanced_ambient_mode_use_youtube_ambient_in_fullscreen", summary = true)
                     ),
                     noTitleUnsortedPreferenceCategory(
                         SwitchPreference("morphe_shorts_ambient_mode", summary = true),
@@ -360,7 +376,8 @@ val ambientModePatch = patch(
         //
 
         // Feature flags. 21.30+ inlines the flag lookups and must patch 4 places for each flag.
-        // Each flag is on if ambient mode is not disabled.
+        // Each flag is on if ambient mode is not disabled, or while YouTube's Ambient mode is used
+        // in fullscreen, so the flags are ready before the player enters fullscreen.
         if (!is_21_43_or_greater) AmbientModeFeatureFlagFingerprint.matchAllMethodIndicesForEach { index ->
             val moveResultIndex = indexOfFirstInstructionOrThrow(index, Opcode.MOVE_RESULT)
             val register = getInstruction<OneRegisterInstruction>(moveResultIndex).registerA
@@ -369,7 +386,7 @@ val ambientModePatch = patch(
                 moveResultIndex + 1,
                 """
                     const v$register, 0x1
-                    invoke-static { v$register }, $EXTENSION_IS_AMBIENT_MODE_ENABLED
+                    invoke-static { v$register }, $EXTENSION_IS_AMBIENT_MODE_FEATURE_FLAG_ENABLED
                     move-result v$register
                 """
             )
@@ -423,7 +440,7 @@ val ambientModePatch = patch(
                 parameters = parameters,
                 smali = """
                     const/4 v0, 0x1
-                    invoke-static { v0 }, $EXTENSION_IS_AMBIENT_MODE_ENABLED
+                    invoke-static { v0 }, $EXTENSION_IS_AMBIENT_MODE_RENDERER_ENABLED
                     move-result v0
                     if-nez v0, :enabled
 
@@ -503,6 +520,75 @@ val ambientModePatch = patch(
                     move-result-object p1
                 """
             )
+        }
+
+        //
+        // Fullscreen Ambient mode handoff: gate YouTube's own Ambient mode renderer lifecycle.
+        // It only runs while the player is settled in fullscreen. The classes are found by
+        // fingerprint, never by their obfuscated names. These lifecycle hooks are optional: if a
+        // future YouTube version changes these classes, only the hooks are skipped, YouTube keeps
+        // its stock Ambient mode lifecycle, and the rest of the handoff still applies.
+        //
+        val ambientRendererStop = if (CinematicAmbientViewStateFingerprint.matchOrNull() != null) {
+            AmbientRendererStopFingerprint.matchOrNull()
+        } else {
+            null
+        }
+        val ambientRendererStart = if (ambientRendererStop != null) {
+            AmbientRendererStartFingerprint.matchOrNull()
+        } else {
+            null
+        }
+        if (ambientRendererStop != null && ambientRendererStart != null) {
+            val ambientConsumerClass = ambientRendererStop.classDef
+            val ambientConsumerStopMethod = ambientRendererStop.method
+            val ambientConsumerStartMethod = ambientRendererStart.method
+
+            // Clear the started state whenever YouTube stops the renderer.
+            ambientConsumerStopMethod.addInstruction(
+                0,
+                "invoke-static { p0 }, Lapp/morphe/extension/youtube/ambientlight/FullscreenAmbientGate;->" +
+                        "onYoutubeAmbientRendererStop(Ljava/lang/Object;)V"
+            )
+
+            // Skip start outside settled fullscreen while the handoff is on.
+            ambientConsumerStartMethod.addInstructions(
+                0,
+                """
+                    invoke-static { p0 }, Lapp/morphe/extension/youtube/ambientlight/FullscreenAmbientGate;->shouldSkipYoutubeAmbientStart(Ljava/lang/Object;)Z
+                    move-result v0
+                    if-eqz v0, :morphe_ambient_start_allowed
+                    return-void
+                    :morphe_ambient_start_allowed
+                """
+            )
+
+            // Bridge methods so the extension can start and stop the renderer on the main thread.
+            val ambientConsumerType = ambientConsumerClass.type
+            val ambientStartMethodName = ambientConsumerStartMethod.name
+            val ambientStopMethodName = ambientConsumerStopMethod.name
+            ambientConsumerClass.apply {
+                addMethod(
+                    name = "patch_ambientStart",
+                    accessFlags = listOf(AccessFlags.PUBLIC),
+                    returnType = "V",
+                    parameters = listOf(),
+                    smali = """
+                        invoke-virtual { p0 }, $ambientConsumerType->$ambientStartMethodName()V
+                        return-void
+                    """
+                )
+                addMethod(
+                    name = "patch_ambientStop",
+                    accessFlags = listOf(AccessFlags.PUBLIC),
+                    returnType = "V",
+                    parameters = listOf(),
+                    smali = """
+                        invoke-virtual { p0 }, $ambientConsumerType->$ambientStopMethodName()V
+                        return-void
+                    """
+                )
+            }
         }
 
         //

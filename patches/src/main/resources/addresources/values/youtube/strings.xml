@@ -1396,6 +1396,8 @@ Automotive layout
     <string name="morphe_enhanced_ambient_mode_battery_saving_entry_1">Off</string>
     <string name="morphe_enhanced_ambient_mode_battery_saving_entry_2">Balanced</string>
     <string name="morphe_enhanced_ambient_mode_battery_saving_entry_3">Maximum</string>
+    <string name="morphe_enhanced_ambient_mode_use_youtube_ambient_in_fullscreen_title">Use YouTube\'s Ambient mode in fullscreen</string>
+    <string name="morphe_enhanced_ambient_mode_use_youtube_ambient_in_fullscreen_summary">Lets YouTube\'s own Ambient mode light fullscreen in place of Enhanced Ambient mode, and turns Enhanced Ambient mode back on when leaving fullscreen</string>
     <string name="morphe_enhanced_ambient_mode_blur_title">Light blur</string>
     <string name="morphe_enhanced_ambient_mode_blur_summary">How much the light next to the video is blurred. With 0 it keeps the shapes of the video</string>
     <string name="morphe_enhanced_ambient_mode_dim_duration_title">Dim duration</string>

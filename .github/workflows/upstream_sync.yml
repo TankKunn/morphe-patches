@@ -72,11 +72,10 @@ jobs:
           git fetch --no-tags origin +refs/heads/dev:refs/remotes/origin/dev
           OLD_DEV="$(git rev-parse origin/dev)"
           UPSTREAM_DEV="$(git rev-parse upstream/dev)"
-          if git merge-base --is-ancestor "$UPSTREAM_DEV" "$OLD_DEV"; then
-            echo 'No new upstream dev commits; nothing to sync.'
-            echo 'updated=false' >> "$GITHUB_OUTPUT"
-            exit 0
-          fi
+          # The candidate tree is rebuilt on every run even when upstream dev has
+          # no new commits, so changes to the fork's own features, overlay scripts
+          # or workflows still reach dev. The tree comparison below skips the
+          # commit when nothing actually changed.
           git switch --force-create automation/upstream-sync "$UPSTREAM_DEV"
           git checkout "$OLD_DEV" -- \
             AGENTS.md .github/workflows/release.yml .github/workflows/open_pull_request.yml \
@@ -89,21 +88,44 @@ jobs:
           # main instead of stale branch copies. apply_magnifier_overlay.py
           # anchors the Settings.java block on the magnifier declarations and
           # validate_sync_tree.py rejects duplicate declarations, so an upstream
-          # layout change cannot silently duplicate settings again.
+          # layout change cannot silently duplicate settings again. The overlay
+          # also carries the fork's fullscreen Ambient mode handover (setting,
+          # preference, strings, gate, codec gates, renderer lifecycle
+          # fingerprints/hooks and player type hook), and validate_sync_tree.py
+          # fails when any injection is missing. Both sync workflows are taken
+          # from the same ref so main and dev share one source of truth.
           git checkout "$GITHUB_SHA" -- \
             .gitattributes \
+            .github/scripts/fork_features.py \
             .github/scripts/validate_sync_tree.py \
             .github/scripts/apply_magnifier_overlay.py \
             .github/scripts/verify_magnifier_bundle.py \
-            .github/workflows/issue_cleanup.yml
+            .github/workflows/issue_cleanup.yml \
+            .github/workflows/stable_sync.yml \
+            .github/workflows/upstream_sync.yml
           git rm -f --ignore-unmatch .github/workflows/crowdin_pull.yml .github/workflows/crowdin_push.yml
-          python3 .github/scripts/apply_magnifier_overlay.py --source-ref "$OLD_DEV"
+          # The fork features come from the workflow's own ref, which is main for
+          # scheduled runs, so a branch that predates a feature is still synced
+          # to the latest fork source of truth.
+          python3 .github/scripts/apply_magnifier_overlay.py --source-ref "$GITHUB_SHA"
           git add -A
+          # Store the synced tree in the fork's LF canonical form: upstream ships
+          # CRLF blobs for a few untouched files (gradlew.bat, HangulRomanizer.java)
+          # and the full-tree validator rejects CR bytes in tracked text files, so
+          # renormalize here to keep every sync's tree identical to origin/dev and
+          # reruns with no upstream changes stay no-ops.
+          git add --renormalize .
           python3 .github/scripts/validate_sync_tree.py --conflicts-only
-          git commit -m 'fix: sync upstream dev patches with magnifier'
+          SYNC_TREE="$(git write-tree)"
+          if [[ "$SYNC_TREE" == "$(git rev-parse "$OLD_DEV^{tree}")" ]]; then
+            echo 'Synced tree matches origin/dev; nothing to publish.'
+            echo 'updated=false' >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          git commit -m 'fix: sync upstream dev patches with magnifier and Ambient mode'
           echo "old_dev=$OLD_DEV" >> "$GITHUB_OUTPUT"
           echo "upstream_dev=$UPSTREAM_DEV" >> "$GITHUB_OUTPUT"
-          echo "sync_tree=$(git rev-parse 'HEAD^{tree}')" >> "$GITHUB_OUTPUT"
+          echo "sync_tree=$SYNC_TREE" >> "$GITHUB_OUTPUT"
           echo 'updated=true' >> "$GITHUB_OUTPUT"
 
       - name: Run patch and extension tests
@@ -150,7 +172,7 @@ jobs:
           exec > >(tee -a "$RUNNER_TEMP/upstream-sync.log") 2>&1
           git fetch --no-tags origin +refs/heads/dev:refs/remotes/origin/dev
           test "$(git rev-parse origin/dev)" = "$OLD_DEV"
-          sync_commit="$(printf '%s\n' 'fix: sync upstream dev patches with magnifier' | \
+          sync_commit="$(printf '%s\n' 'fix: sync upstream dev patches with magnifier and Ambient mode' | \
             GIT_AUTHOR_NAME='github-actions[bot]' \
             GIT_AUTHOR_EMAIL='41898282+github-actions[bot]@users.noreply.github.com' \
             GIT_COMMITTER_NAME='github-actions[bot]' \

@@ -1,31 +1,42 @@
 # Morphe Patches — personal build
 
-**Personal build, unsupported.** This is a community fork with a custom YouTube video magnifier patch. It is not an official Morphe release.
+**Personal build, unsupported.** This is a community fork of Morphe Patches with two custom YouTube patches. It is not an official Morphe release.
 
 [Add this source to Morphe Manager](https://morphe.software/add-source?github=TankKunn/morphe-patches)
 
 For the development channel, add [the `dev` branch](https://github.com/TankKunn/morphe-patches/tree/dev) as a source and enable **Pre-release patches**.
 
+## Custom YouTube patches
+
+- **Video magnifier** — adds an adjustable magnifier to the YouTube player, with an on-player editor for its size, position and appearance. Enable it in the YouTube player settings under **Video magnifier**.
+- **Use YouTube's Ambient mode in fullscreen** — while Enhanced Ambient mode is on, lets YouTube's own Ambient mode light the player in settled fullscreen and turns Enhanced Ambient mode back on when leaving fullscreen. Enable it in the YouTube settings under **Ambient mode → Enhanced Ambient mode → Use YouTube's Ambient mode in fullscreen**. It only works while **Enhanced Ambient mode** is on, and it is disabled when **Disable Ambient mode** is set to *Always* or *Fullscreen* (on builds with the single *Where to disable Ambient mode* setting, choose *Never*).
+
 ## Switch from the official source
 
-1. In Morphe Manager, **disable** the official Morphe Patches source.
+1. In Morphe Manager, **disable** the official Morphe Patches source; do not delete it.
 2. Add this fork using the link above.
 3. Repatch YouTube once using this fork. That switches the installed patch set to this source.
 
 ## Choose a channel
 
-- **Stable:** use the `main` source with **Pre-release patches off**. It follows upstream stable releases weekly, carries the magnifier version approved on `main`, and publishes a separate stable fork release only after tests, bundle lint, and the release-asset check pass.
+- **Stable:** use the `main` source with **Pre-release patches off**. It follows upstream stable releases weekly, carries the fork patches approved on `main`, and publishes a separate stable fork release only after tests, bundle lint, and the release-asset check pass.
 - **Development:** use the `dev` source with **Pre-release patches on**. It follows upstream `dev` weekly and publishes a prerelease after the same build and bundle checks pass.
 
-For newer experimental YouTube app versions, enable **Experimental app versions** for this source. Keep the official source disabled while using this fork.
+For newer experimental YouTube app versions, enable **Experimental app versions** for this source. Keep the official source disabled (not deleted) while using this fork.
 
 ## Updates and releases
 
-The scheduled sync runs weekly. The stable channel also rebuilds after an approved change lands on `main`; it follows the newest upstream stable release. The development channel follows upstream `dev`. Both retain the magnifier patch, run patch tests and build the bundle, then verify the generated `.mpp` and the fork release URL before publishing or moving the source branch. A conflict or failed check keeps the previous source bundle in place. A magnifier-only change gets a new fork version so Morphe Manager can offer it as an update without colliding with upstream tags.
+The scheduled sync runs weekly. The stable channel also rebuilds after an approved change lands on `main`; it follows the newest upstream stable release. The development channel follows upstream `dev`. Both carry the magnifier and fullscreen Ambient mode patches, run patch tests and build the bundle, then verify the generated `.mpp`, the compiled patches, the settings and strings of both features, and the fork release URL before publishing or moving the source branch. A conflict, a missing or duplicated injection, or any failed check stops the sync loudly, opens or updates an issue, and keeps the previous source bundle in place. A change to either fork feature gets a new fork version so Morphe Manager can offer it as an update without colliding with upstream tags.
 
 Morphe Manager compares the source's bundle version with the patched app's version and looks for relevant patch changes. A higher fork version is required for an update to appear; changing patch files under an already released version is not enough.
 
 GitHub Actions may need the repository secrets `MORPHE_GPR_USER` and `MORPHE_GPR_KEY` to resolve Morphe's GitHub Packages plugin. Use a read-only `read:packages` credential; workflows pass these secrets only to Gradle package resolution. They are never stored in repository files.
+
+## Testing status
+
+- Verified in CI: unit tests, patch compilation, bundle build and bundle verification for both fork features.
+- Built and patched locally against YouTube 21.50.524.
+- Not verified on-device: runtime capture suppression and the performance comparison of the magnifier are unmeasured; treat those as unverified.
 
 ## Patch list
 

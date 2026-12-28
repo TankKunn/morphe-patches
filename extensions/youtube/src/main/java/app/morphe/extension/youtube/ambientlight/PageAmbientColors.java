@@ -116,7 +116,7 @@ public final class PageAmbientColors {
     private static final boolean PAGES_ENABLED = Settings.INTERFACE_AMBIENT_COLORS.get();
     /** Enhanced Ambient mode lights the watch page in its own way, and only one of them can be on. */
     private static final boolean WATCH_ENABLED = Settings.WATCH_PAGE_AMBIENT_COLORS.get()
-            && !AmbientLightController.replacesAmbientMode();
+            && !FullscreenAmbientGate.isEnhancedAmbientEnabled();
     private static final boolean ENABLED = PAGES_ENABLED || WATCH_ENABLED;
 
     private static final String[] FEED_BROWSE_IDS = {

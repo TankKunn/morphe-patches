@@ -37,3 +37,7 @@ google-services.json
 
 # NPM modules
 node_modules/
+
+# Python bytecode created by the sync scripts
+__pycache__/
+*.pyc

@@ -22,7 +22,11 @@ public class PlayerTypeHookPatch {
     public static void setPlayerType(@Nullable Enum<?> youTubePlayerType) {
         if (youTubePlayerType == null) return;
 
+        final PlayerType beforeType = PlayerType.getCurrent();
         PlayerType.setFromString(youTubePlayerType.name());
+        final PlayerType afterType = PlayerType.getCurrent();
+        app.morphe.extension.youtube.ambientlight.FullscreenAmbientGate.onPlayerTypeChanged(
+                beforeType, afterType);
     }
 
     /**

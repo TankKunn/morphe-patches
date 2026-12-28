@@ -36,6 +36,8 @@ public final class AmbientModePatch {
 
         ambientModeToggle = enabled;
         onAmbientModeToggleChange.invoke(enabled);
+        app.morphe.extension.youtube.ambientlight.FullscreenAmbientGate.onAmbientModeAllowedChanged(
+                "ambient-toggle");
     }
 
     /**
@@ -78,14 +80,16 @@ public final class AmbientModePatch {
      * Disable Ambient mode.
      */
     public static boolean disableAmbientMode(boolean original) {
-        return !Settings.DISABLE_AMBIENT_MODE.get() && !AmbientLightController.replacesAmbientMode() && original;
+        return app.morphe.extension.youtube.ambientlight.FullscreenAmbientGate.allowsYoutubeAmbient()
+                && !AmbientLightController.replacesAmbientMode() && original;
     }
 
     /**
      * Injection point for fullscreen background color.
      */
     public static int getFullScreenBackgroundColor(int originalColor) {
-        if (Settings.DISABLE_FULLSCREEN_AMBIENT_MODE.get() || AmbientLightController.replacesAmbientMode()) {
+        if (app.morphe.extension.youtube.ambientlight.FullscreenAmbientGate
+                .usesDefaultFullscreenBackground()) {
             return DIVIDER_ATTRIBUTES_COLOR_SYSTEM_DEFAULT;
         }
 
