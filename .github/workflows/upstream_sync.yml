@@ -139,8 +139,9 @@ jobs:
           STATE_DEV_VERSION="$(read_state dev_version)"
           # Publish only when upstream's dev commit or version moved, or when the
           # fork's own feature sources changed. A rerun, the previous release
-          # commit, or a commit that only touched files outside the hash leaves
-          # the published prerelease alone instead of minting a new number.
+          # commit, or a commit that only touched files outside the hash (the
+          # automation, the extension unit test, docs) leaves the published
+          # prerelease alone instead of minting a new number.
           if [[ "$STATE_UPSTREAM" == "$UPSTREAM_DEV" && \
                 "$STATE_UPSTREAM_VERSION" == "$UPSTREAM_VERSION" && \
                 "$STATE_SOURCE" == "$SOURCE_HASH" ]]; then

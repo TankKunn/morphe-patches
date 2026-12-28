@@ -123,8 +123,13 @@ jobs:
           PATCH_PATH=patches/src/main/kotlin/app/morphe/patches/youtube/layout/player/buttons/MagnifierReconPatch.kt
           if ! git cat-file -e "$SOURCE_REF:$PATCH_PATH" 2>/dev/null; then SOURCE_REF=origin/dev; fi
           # The fork feature source hash covers every file the overlay writes or
-          # edits plus the sync automation itself, so a change to either feature
-          # or to how it is applied is detected even when upstream is unchanged.
+          # edits that is built into the bundle, so a change to either feature is
+          # detected even when upstream is unchanged. Automation and the
+          # extension unit test are outside the hash: they cannot change a byte
+          # of the .mpp, and hashing them made every CI-only commit publish a
+          # stable release. Whatever the hash does cover must be recorded in
+          # .stable-sync-state.json in the same commit that changes it, or the
+          # next push sees a hash mismatch against the last release.
           SOURCE_HASH="$(python3 .github/scripts/fork_features.py source-hash --ref "$SOURCE_REF")"
           OLD_UPSTREAM="$(jq -r '.upstream_version // ""' .stable-sync-state.json 2>/dev/null || true)"
           OLD_SOURCE="$(jq -r '.magnifier_sha256 // ""' .stable-sync-state.json 2>/dev/null || true)"

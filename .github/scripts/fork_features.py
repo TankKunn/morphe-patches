@@ -67,8 +67,27 @@ UPSTREAM_OWNED_FILES = (
 
 FEATURE_FILES = FORK_ONLY_FILES + UPSTREAM_OWNED_FILES
 
-# --- Automation that carries the features; hashed with them so a change to the
-# overlay itself also counts as a change to the published source. ---
+# --- Feature sources that never reach the published bundle: the extension unit
+# test only runs in CI, so editing it cannot change a single byte of the .mpp. ---
+UNBUILT_FEATURE_FILES = (AMBIENT_GATE_TEST,)
+
+# Every file whose bytes are compiled or copied into the published .mpp: the
+# extension and patch sources the overlay writes, and the upstream-owned files
+# it edits in place. Only these are hashed, so the source hash answers exactly
+# one question - would a release built from this tree differ from the last one?
+# Automation is deliberately absent: the overlay scripts produce the bytes of
+# these files, so a script edit that leaves them untouched (a workflow change, a
+# comment, a new validation) does not change what a release builds and must not
+# publish one. Hash inputs that the build never reads made every CI-only commit
+# on main mint a fresh stable version.
+PUBLISHED_FILES = tuple(
+    path for path in FEATURE_FILES if path not in UNBUILT_FEATURE_FILES
+)
+
+# --- Automation that carries the features through a sync. Unhashed for the
+# reason above, but still needed to apply the overlay, so upstream_sync.yml
+# checks every one of them out from the workflow's own ref; the test suite keeps
+# that list and this one in step. ---
 OVERLAY_FILES = (
     ".github/scripts/fork_features.py",
     ".github/scripts/fork_version.py",
@@ -78,9 +97,6 @@ OVERLAY_FILES = (
     ".github/workflows/stable_sync.yml",
     ".github/workflows/upstream_sync.yml",
 )
-
-# Every file whose content defines what a sync publishes.
-TRACKED_FILES = FEATURE_FILES + OVERLAY_FILES
 
 # --- Feature identifiers shared by the overlay, the validators and the bundle check. ---
 MAGNIFIER_PATCH_NAME = "Video magnifier"
@@ -277,13 +293,16 @@ def read_file(ref: str | None, path: str) -> str:
 
 
 def source_hash(ref: str | None) -> str:
-    """Hash every file that defines the fork's published features.
+    """Hash the fork feature sources that ship in the built bundle.
 
-    Paths are hashed with their content so a rename or reorder is also a change.
-    ``ref=None`` reads the index, which is the tree about to be committed.
+    Only PUBLISHED_FILES are read: automation and the extension unit test change
+    how the tree is produced or checked, never what the .mpp contains, so they
+    must not make the sync publish a release on their own. Paths are hashed with
+    their content so a rename or reorder is also a change. ``ref=None`` reads the
+    index, which is the tree about to be committed.
     """
     digest = hashlib.sha256()
-    for path in TRACKED_FILES:
+    for path in PUBLISHED_FILES:
         digest.update(path.encode("utf-8"))
         digest.update(b"\0")
         digest.update(read_file_bytes(ref, path))
@@ -304,7 +323,7 @@ def main() -> int:
         print(source_hash(args.ref))
         return 0
     if args.command == "list-files":
-        for path in TRACKED_FILES:
+        for path in PUBLISHED_FILES:
             print(path)
         return 0
     errors = check_feature_invariants(args.root)
