@@ -204,6 +204,10 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          # Hosted runners ship no global git identity, so the release commit
+          # needs the same committer identity the sync workflows configure.
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
           cp "$MANIFEST" patches-bundle.json
           jq --arg v "$VERSION" '.version = $v' patches-list.json > patches-list.json.tmp
           mv patches-list.json.tmp patches-list.json
