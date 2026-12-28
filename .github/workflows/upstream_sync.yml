@@ -109,6 +109,12 @@ jobs:
           # to the latest fork source of truth.
           python3 .github/scripts/apply_magnifier_overlay.py --source-ref "$GITHUB_SHA"
           git add -A
+          # Store the synced tree in the fork's LF canonical form: upstream ships
+          # CRLF blobs for a few untouched files (gradlew.bat, HangulRomanizer.java)
+          # and the full-tree validator rejects CR bytes in tracked text files, so
+          # renormalize here to keep every sync's tree identical to origin/dev and
+          # reruns with no upstream changes stay no-ops.
+          git add --renormalize .
           python3 .github/scripts/validate_sync_tree.py --conflicts-only
           SYNC_TREE="$(git write-tree)"
           if [[ "$SYNC_TREE" == "$(git rev-parse "$OLD_DEV^{tree}")" ]]; then
