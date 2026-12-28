@@ -71,6 +71,7 @@ FEATURE_FILES = FORK_ONLY_FILES + UPSTREAM_OWNED_FILES
 # overlay itself also counts as a change to the published source. ---
 OVERLAY_FILES = (
     ".github/scripts/fork_features.py",
+    ".github/scripts/fork_version.py",
     ".github/scripts/apply_magnifier_overlay.py",
     ".github/scripts/validate_sync_tree.py",
     ".github/scripts/verify_magnifier_bundle.py",
