@@ -1,5 +1,3 @@
-Personal development prerelease for this Morphe fork, including the YouTube video magnifier and fullscreen Ambient mode.
-
 ## [2.9.0-dev.4](https://github.com/MorpheApp/morphe-patches/compare/v2.9.0-dev.3...v2.9.0-dev.4) (2026-12-28)
 
 ### ✨ New Features
