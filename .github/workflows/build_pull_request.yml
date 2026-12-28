@@ -17,6 +17,9 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v7
 
+      - name: Run fork automation unit tests
+        run: python3 -m unittest discover -s .github/scripts -p 'test_*.py'
+
       - name: Setup Java
         uses: actions/setup-java@v6
         with:

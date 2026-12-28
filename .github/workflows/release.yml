@@ -42,27 +42,94 @@ jobs:
           fetch-depth: 0
           token: ${{ steps.release-token.outputs.token || secrets.GITHUB_TOKEN }}
 
+      - name: Guard fork write target
+        id: target-guard
+        env:
+          EXPECTED_FORK_REPOSITORY: TankKunn/morphe-patches
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ "$GITHUB_REPOSITORY" != "$EXPECTED_FORK_REPOSITORY" || "$GITHUB_REPOSITORY" == MorpheApp/* ]]; then
+            echo "Refusing writes: unexpected repository $GITHUB_REPOSITORY" >&2
+            exit 1
+          fi
+          origin_url="$(git remote get-url origin)"
+          normalized_origin="${origin_url%.git}"
+          if [[ "$normalized_origin" != "https://github.com/$GITHUB_REPOSITORY" && \
+                "$normalized_origin" != "git@github.com:$GITHUB_REPOSITORY" ]]; then
+            echo "Refusing writes: origin is not $GITHUB_REPOSITORY" >&2
+            exit 1
+          fi
+          echo "Verified write target: $GITHUB_REPOSITORY"
+
       - name: Setup Java
         uses: actions/setup-java@v6
         with:
           distribution: temurin
           java-version: '21'
 
-      - name: Setup Node.js
-        uses: actions/setup-node@v7
-        with:
-          node-version: 'lts/*'
-          cache: npm
-
       - name: Setup Python
         uses: actions/setup-python@v6
         with:
           python-version: '3.x'
 
-      - name: Install release dependencies
-        run: npm ci
+      - name: Determine dev prerelease version
+        id: version
+        env:
+          PUBLISH_REQUESTED: ${{ github.event_name == 'push' || inputs.publish_prerelease == true }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          # The dev version is derived from upstream's dev version by
+          # upstream_sync.yml and recorded next to the tree it belongs to, so the
+          # version never comes from commit types or a prerelease counter.
+          if [[ ! -f .dev-sync-state.json ]]; then
+            # Only a sync commit carries the state file, so a push that just
+            # updates the fork's own automation has nothing to publish. A manual
+            # publish request still fails loudly: dev has to be synced first.
+            if [[ "${{ inputs.publish_prerelease }}" == 'true' ]]; then
+              echo '::error::.dev-sync-state.json is missing; upstream_sync.yml must sync dev before a prerelease is published.' >&2
+              exit 1
+            fi
+            echo '::warning::.dev-sync-state.json is missing; nothing to publish from this push.'
+            echo 'publish=false' >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          VERSION="$(jq -r '.dev_version // ""' .dev-sync-state.json)"
+          UPSTREAM_VERSION="$(jq -r '.upstream_version // ""' .dev-sync-state.json)"
+          UPSTREAM_DEV_COMMIT="$(jq -r '.upstream_dev_commit // ""' .dev-sync-state.json)"
+          test -n "$VERSION"
+          test -n "$UPSTREAM_VERSION"
+          GRADLE_VERSION="$(sed -n 's/^version = //p' gradle.properties | tail -n 1)"
+          if [[ "$GRADLE_VERSION" != "$VERSION" ]]; then
+            echo "::error::gradle.properties ($GRADLE_VERSION) and .dev-sync-state.json ($VERSION) disagree." >&2
+            exit 1
+          fi
+          echo "VERSION=$VERSION" >> "$GITHUB_ENV"
+          echo "UPSTREAM_VERSION=$UPSTREAM_VERSION" >> "$GITHUB_ENV"
+          echo "UPSTREAM_DEV_COMMIT=$UPSTREAM_DEV_COMMIT" >> "$GITHUB_ENV"
+          if [[ "$PUBLISH_REQUESTED" != 'true' ]]; then
+            echo 'publish=false' >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          # A tag for this version means the prerelease for this tree is already
+          # published: a rerun, or a push that repeated the same sync.
+          if git ls-remote --exit-code --tags origin "refs/tags/v$VERSION" >/dev/null 2>&1; then
+            echo "v$VERSION is already published; nothing to publish."
+            echo 'publish=false' >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          git fetch --no-tags origin +refs/heads/dev:refs/remotes/origin/dev
+          BASE_DEV="$(git rev-parse origin/dev)"
+          if [[ "$BASE_DEV" != "$(git rev-parse HEAD)" ]]; then
+            echo '::error::dev moved while this run was checking out; rerun once dev is stable.' >&2
+            exit 1
+          fi
+          echo "BASE_DEV=$BASE_DEV" >> "$GITHUB_ENV"
+          echo 'publish=true' >> "$GITHUB_OUTPUT"
 
       - name: Test
+        if: steps.version.outputs.publish == 'true' || github.event_name == 'workflow_dispatch'
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           MORPHE_GPR_USER: ${{ secrets.MORPHE_GPR_USER || github.actor }}
@@ -70,6 +137,7 @@ jobs:
         run: ./gradlew :patches:test :extensions:youtube:testDebugUnitTest generatePatchesList --no-daemon
 
       - name: Build Android bundle
+        if: steps.version.outputs.publish == 'true' || github.event_name == 'workflow_dispatch'
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           MORPHE_GPR_USER: ${{ secrets.MORPHE_GPR_USER || github.actor }}
@@ -77,6 +145,7 @@ jobs:
         run: ./gradlew :patches:buildAndroid --no-daemon
 
       - name: Lint generated bundle and patch list
+        if: steps.version.outputs.publish == 'true' || github.event_name == 'workflow_dispatch'
         shell: bash
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -103,117 +172,111 @@ jobs:
           archive: false
           path: patches/build/libs/*.mpp
 
-      - name: Seed fork dev release baseline
-        if: github.event_name == 'push' || inputs.publish_prerelease == true
+      - name: Prepare release manifest
+        if: steps.version.outputs.publish == 'true'
         shell: bash
         run: |
           set -euo pipefail
-          # Original fork baseline: a tag-only anchor with no release behind it.
-          if ! git tag --list 'v1.48.0' | grep -q .; then
-            git tag v1.48.0 f3acc10e2
-          fi
+          MANIFEST_CREATED_AT="$(date -u +%Y-%m-%dT%H:%M:%S)"
+          DESCRIPTION='Personal development prerelease for this Morphe fork, including the YouTube video magnifier and fullscreen Ambient mode.'
+          MANIFEST="$RUNNER_TEMP/patches-bundle.json"
+          jq --arg v "$VERSION" \
+            --arg u "https://github.com/$GITHUB_REPOSITORY/releases/download/v$VERSION/patches-$VERSION.mpp" \
+            --arg d "$DESCRIPTION" \
+            --arg ts "$MANIFEST_CREATED_AT" \
+            '.version=$v | .download_url=$u | .signature_download_url="" | .description=$d | .created_at=$ts' \
+            patches-bundle.json > "$MANIFEST"
+          BUNDLE="patches/build/libs/patches-$VERSION.mpp"
+          test -f "$BUNDLE"
+          python3 .github/scripts/verify_magnifier_bundle.py \
+            --bundle "$BUNDLE" --patch-list patches-list.json --manifest "$MANIFEST" \
+            --expected-repo "$GITHUB_REPOSITORY" --expect-created-at "$MANIFEST_CREATED_AT"
+          echo "MANIFEST=$MANIFEST" >> "$GITHUB_ENV"
+          echo "MANIFEST_CREATED_AT=$MANIFEST_CREATED_AT" >> "$GITHUB_ENV"
+          echo "DESCRIPTION=$DESCRIPTION" >> "$GITHUB_ENV"
+          echo "BUNDLE=$BUNDLE" >> "$GITHUB_ENV"
 
-          # Re-anchor the dev channel above the fork's stable line.
-          #
-          # semantic-release derives a prerelease branch's base from the newest
-          # tag reachable on that branch, and patch-class commits only tick the
-          # counter. The dev base therefore drifted down to 2.0.0-dev.N while the
-          # stable channel advanced to 2.2.1, so dev prereleases now sort below
-          # the published stable release. Seeding upstream's next stable plus one
-          # patch (2.3.0 + patch -> 2.3.1) makes the next dev release 2.3.1-dev.1,
-          # which sorts above both 2.2.1 and upstream's own dev line.
-          #
-          # A hand-made prerelease tag is ignored unless it carries a released
-          # channel note: semantic-release resolves channels from
-          # refs/notes/semantic-release-* and defaults to [null] otherwise. The
-          # note below uses the same ref name shape semantic-release writes for
-          # its own releases. The tag targets a note-free ancestor of the dev
-          # head, which keeps the analyzed range to the triggering commit so the
-          # release stays patch-class.
-          #
-          # The tag alone is not enough to re-create: semantic-release pushes it
-          # to origin together with the release that follows it, while
-          # refs/notes/* is neither pushed by it nor fetched by the checkout, so
-          # a run that finds the tag there has no note to read. Every later run
-          # starts from that state, and creating the note only alongside a tag
-          # that is missing would leave the anchor unreadable to the guard below
-          # and fail the release. Ensure both, every run.
-          DEV_BASE_TAG='v2.3.1-dev.0'
-          DEV_BASE_COMMIT='307cc4039'
-          DEV_BASE_CHANNELS='{"channels":["dev"]}'
-          DEV_BASE_NOTES_REF="refs/notes/semantic-release-$DEV_BASE_TAG"
-          if ! git tag --list "$DEV_BASE_TAG" | grep -q .; then
-            git tag "$DEV_BASE_TAG" "$DEV_BASE_COMMIT"
-          fi
-          # A note is stored as a commit of its own, so it needs a committer
-          # identity even though creating the tag itself does not.
-          seed_note="$(git notes --ref "$DEV_BASE_NOTES_REF" show "$DEV_BASE_TAG" 2>/dev/null || true)"
-          if [[ "$seed_note" != "$DEV_BASE_CHANNELS" ]]; then
-            git -c user.name='github-actions[bot]' \
-              -c user.email='41898282+github-actions[bot]@users.noreply.github.com' \
-              notes --ref "$DEV_BASE_NOTES_REF" \
-              add -f -m "$DEV_BASE_CHANNELS" "$DEV_BASE_TAG"
-          fi
-
-          # Fail loudly if the anchor is unreachable or its note is not readable
-          # through the same query semantic-release uses, rather than silently
-          # publishing a version below the fork's stable line.
-          git cat-file -e "${DEV_BASE_COMMIT}^{commit}"
-          seed_line="$(git log --tags='*' --decorate-refs='refs/tags/*' --no-walk \
-            --format='%d%x09%N' --notes='refs/notes/semantic-release*' \
-            | grep -F "(tag: $DEV_BASE_TAG)" || true)"
-          if [[ "$seed_line" != *"$DEV_BASE_CHANNELS"* ]]; then
-            echo "::error::$DEV_BASE_TAG is not readable as a dev-channel baseline release." >&2
-            exit 1
-          fi
-
-      - name: Publish dev prerelease
-        id: semantic-release
-        if: github.event_name == 'push' || inputs.publish_prerelease == true
-        uses: cycjimmy/semantic-release-action@v6
+      - name: Commit candidate and publish dev prerelease
+        id: publish
+        if: steps.version.outputs.publish == 'true'
         env:
-          GITHUB_TOKEN: ${{ steps.release-token.outputs.token || secrets.GITHUB_TOKEN }}
-          MORPHE_GPR_USER: ${{ secrets.MORPHE_GPR_USER || github.actor }}
-          MORPHE_GPR_KEY: ${{ secrets.MORPHE_GPR_KEY || secrets.GITHUB_TOKEN }}
-
-      - name: Enforce fork manifest fields after release preparation
-        if: (github.event_name == 'push' || inputs.publish_prerelease == true) && steps.semantic-release.outputs.new_release_published == 'true'
-        env:
-          GITHUB_TOKEN: ${{ steps.release-token.outputs.token || secrets.GITHUB_TOKEN }}
-          REPOSITORY: ${{ github.repository }}
+          GH_TOKEN: ${{ steps.release-token.outputs.token || secrets.GITHUB_TOKEN }}
         shell: bash
         run: |
           set -euo pipefail
-          python3 - <<'PY'
-          import json, os
+          cp "$MANIFEST" patches-bundle.json
+          jq --arg v "$VERSION" '.version = $v' patches-list.json > patches-list.json.tmp
+          mv patches-list.json.tmp patches-list.json
+          python3 .github/scripts/generate_patches_readme.py "$GITHUB_REPOSITORY" dev patches-list.json README.md
+          # semantic-release's changelog plugin used to prepend the release notes
+          # to the changelog inherited from upstream. Keep that shape without it.
+          DESCRIPTION="$DESCRIPTION" python3 - <<'PY'
+          import os
           from pathlib import Path
-          path = Path("patches-bundle.json")
-          data = json.loads(path.read_text(encoding="utf-8"))
-          version = data["version"]
-          data["download_url"] = f"https://github.com/{os.environ['REPOSITORY']}/releases/download/v{version}/patches-{version}.mpp"
-          data["signature_download_url"] = ""
-          # Keep the published manifest describing both fork features even if the
-          # release description in .releaserc drifts; .releaserc writes the same
-          # sentence during preparation, so the commit below is a no-op normally.
-          data["description"] = "Personal development prerelease for this Morphe fork, including the YouTube video magnifier and fullscreen Ambient mode."
-          path.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
+          path = Path("CHANGELOG.md")
+          notes = os.environ["DESCRIPTION"].strip()
+          current = path.read_text(encoding="utf-8").strip() if path.exists() else ""
+          content = f"{notes}\n\n{current}\n" if current else f"{notes}\n"
+          path.write_text(content, encoding="utf-8")
           PY
-          if ! git diff --quiet -- patches-bundle.json; then
-            git config user.name 'github-actions[bot]'
-            git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
-            git add patches-bundle.json
-            git commit -m 'fix: keep dev bundle manifest on fork release [skip ci]'
-            git push origin HEAD:dev
-          fi
-
-      - name: Verify the published fork asset through its manifest
-        if: (github.event_name == 'push' || inputs.publish_prerelease == true) && steps.semantic-release.outputs.new_release_published == 'true'
-        env:
-          GITHUB_TOKEN: ${{ steps.release-token.outputs.token || secrets.GITHUB_TOKEN }}
-          MORPHE_GPR_USER: ${{ secrets.MORPHE_GPR_USER || github.actor }}
-          MORPHE_GPR_KEY: ${{ secrets.MORPHE_GPR_KEY || secrets.GITHUB_TOKEN }}
-        run: |
-          set -euo pipefail
+          python3 .github/scripts/validate_sync_tree.py --conflicts-only
+          git add -A
+          git commit -m "chore: Release v$VERSION [skip ci]"
+          CANDIDATE="$(git rev-parse HEAD)"
+          echo "CANDIDATE_SHA=$CANDIDATE" >> "$GITHUB_ENV"
+          CANDIDATE_BRANCH="automation/dev-candidate-$GITHUB_RUN_ID"
+          git push origin "$CANDIDATE:refs/heads/$CANDIDATE_BRANCH"
+          gh release create "v$VERSION" "$BUNDLE" --target "$CANDIDATE" \
+            --repo "$GITHUB_REPOSITORY" --prerelease \
+            --title "Morphe Patches v$VERSION (dev + magnifier + Ambient mode)" \
+            --notes "$DESCRIPTION"
+          echo 'release_created=true' >> "$GITHUB_OUTPUT"
           python3 .github/scripts/verify_magnifier_bundle.py \
             --patch-list patches-list.json --manifest patches-bundle.json \
-            --expected-repo "$GITHUB_REPOSITORY" --download-asset
+            --expected-repo "$GITHUB_REPOSITORY" --download-asset \
+            --expect-created-at "$MANIFEST_CREATED_AT"
+          # dev only moves once the published asset passed the download and MPP
+          # inspection above, so a broken upload never becomes the dev manifest.
+          git fetch --no-tags origin +refs/heads/dev:refs/remotes/origin/dev
+          test "$(git rev-parse origin/dev)" = "$BASE_DEV"
+          git push origin "$CANDIDATE:refs/heads/dev"
+          echo 'dev_updated=true' >> "$GITHUB_OUTPUT"
+          git push origin --delete "$CANDIDATE_BRANCH" \
+            || echo 'Dev candidate branch cleanup failed; the release and dev update are already complete.'
+
+      - name: Roll back unverified dev prerelease
+        if: failure() && steps.publish.outcome == 'failure'
+        env:
+          GH_TOKEN: ${{ steps.release-token.outputs.token || secrets.GITHUB_TOKEN }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          git fetch --no-tags origin +refs/heads/dev:refs/remotes/origin/dev
+          dev_version="$(git show origin/dev:.dev-sync-state.json 2>/dev/null | jq -r '.dev_version // ""' || true)"
+          if [[ "$dev_version" == "$VERSION" ]]; then
+            echo "dev already records v$VERSION; keeping its release asset."
+          else
+            target="$(gh release view "v$VERSION" --repo "$GITHUB_REPOSITORY" \
+              --json targetCommitish --jq '.targetCommitish' 2>/dev/null || true)"
+            if [[ -n "$target" && "$target" == "$CANDIDATE_SHA" ]]; then
+              gh release delete "v$VERSION" --repo "$GITHUB_REPOSITORY" --yes --cleanup-tag
+              echo "Removed unverified v$VERSION release and tag; dev was not updated."
+            else
+              echo "No release matching this run's candidate needs rollback."
+            fi
+          fi
+
+      - name: Clean up failed dev candidate ref
+        if: failure() && steps.publish.outcome == 'failure'
+        env:
+          GH_TOKEN: ${{ steps.release-token.outputs.token || secrets.GITHUB_TOKEN }}
+        run: |
+          ref="automation/dev-candidate-$GITHUB_RUN_ID"
+          if ! response="$(gh api --method DELETE "repos/$GITHUB_REPOSITORY/git/refs/heads/$ref" 2>&1)"; then
+            if [[ "$response" == *'Reference does not exist (HTTP 422)'* ]]; then
+              echo "Candidate ref $ref was already absent; cleanup is complete."
+            else
+              echo "$response" >&2
+              exit 1
+            fi
+          fi
