@@ -1,6 +1,6 @@
 # Morphe Patches — personal build
 
-**Personal build, unsupported.** This is a community fork with a custom YouTube video magnifier patch. It is not an official Morphe release and is not supported by MorpheApp.
+**Personal build, unsupported.** This is a community fork with a custom YouTube video magnifier patch. It is not an official Morphe release.
 
 [Add this source to Morphe Manager](https://morphe.software/add-source?github=TankKunn/morphe-patches)
 
