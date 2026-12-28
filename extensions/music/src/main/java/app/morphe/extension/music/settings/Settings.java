@@ -487,6 +487,7 @@ public class Settings extends SharedYouTubeSettings {
     public static final BooleanSetting AUDIO_VIDEO_BACKGROUND_SEARCH_WIFI_ONLY = new BooleanSetting("morphe_music_background_audio_video_wifi_only", FALSE, parent(AUDIO_VIDEO_BACKGROUND_SEARCH));
     public static final BooleanSetting HIDE_LYRICS_SHARE_BUTTON = new BooleanSetting("morphe_music_hide_lyrics_share_button", FALSE, true);
     public static final BooleanSetting HIDE_LYRICS_TRANSLATE_BUTTON = new BooleanSetting("morphe_music_hide_lyrics_translate_button", FALSE, true);
+    public static final BooleanSetting HIDE_PLAYER_ARROWS = new BooleanSetting("morphe_music_hide_player_arrows", FALSE, true);
     public static final BooleanSetting HIDE_REPEAT_BUTTON = new BooleanSetting("morphe_music_hide_repeat_button", FALSE, true);
     public static final BooleanSetting HIDE_SHUFFLE_BUTTON = new BooleanSetting("morphe_music_hide_shuffle_button", FALSE, true);
     public static final BooleanSetting NO_AUTOMATIC_MIX = new BooleanSetting("morphe_music_no_automatic_mix", FALSE);
@@ -686,6 +687,8 @@ public class Settings extends SharedYouTubeSettings {
     public static final BooleanSetting SMART_DOWNLOADS_WIFI_ONLY = new BooleanSetting("morphe_music_smart_downloads_wifi_only", TRUE, parent(SMART_DOWNLOADS));
     public static final BooleanSetting SMART_DOWNLOADS_LIKE_BOOST = new BooleanSetting("morphe_music_smart_downloads_like_boost", TRUE, parent(SMART_DOWNLOADS));
     public static final BooleanSetting SMART_DOWNLOADS_BATTERY_GUARD = new BooleanSetting("morphe_music_smart_downloads_battery_guard", TRUE, parent(SMART_DOWNLOADS));
+    public static final BooleanSetting SMART_DOWNLOADS_TOOLBAR_BUTTON = new BooleanSetting("morphe_music_smart_downloads_toolbar_button", TRUE, parent(SMART_DOWNLOADS));
+    public static final BooleanSetting SMART_DOWNLOADS_RECOMMENDATIONS = new BooleanSetting("morphe_music_smart_downloads_recommendations", TRUE, parent(SMART_DOWNLOADS));
 
     // Ask Music
     public static final BooleanSetting ASK_MUSIC_ENABLED = new BooleanSetting("morphe_music_ask_music_enabled", FALSE, true);

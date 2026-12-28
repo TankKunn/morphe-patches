@@ -24,7 +24,6 @@ import android.os.Handler;
 import android.os.Looper;
 import android.os.PowerManager;
 import android.os.SystemClock;
-import android.util.Log;
 import android.view.Choreographer;
 import android.view.Gravity;
 import android.view.MotionEvent;
@@ -59,18 +58,8 @@ import app.morphe.extension.youtube.shared.PlayerType;
 import app.morphe.extension.youtube.shared.VideoState;
 import app.morphe.extension.youtube.settings.Settings;
 
-/** Phase 2a diagnostic: maps a video-relative crop to SurfaceView buffer pixels. */
+/** Maps a video-relative crop to SurfaceView buffer pixels for the video magnifier. */
 public final class MagnifierRecon {
-    private static final String TAG = "MagnifierRecon";
-    private static final String PERF_TAG = "MagnifierPerf";
-    private static final String TOUCH_TAG = "MagnifierTouch";
-    // TEST-ONLY (gate builds): enables the magnifier touch-arbitration trail without the in-app
-    // debug preference, which is unreachable on the CI/test Android image. Read from the
-    // debug.morphe.magnifier.touch system property; "0" or "false" disables it. This whole block
-    // must be removed or defaulted OFF before merge/release.
-    // TODO(TEST-ONLY-GATE-LOGGING): remove before merge.
-    private static final String GATE_TOUCH_PROP = "debug.morphe.magnifier.touch";
-    private static Boolean gateTouchLoggingResolved;
     private static final String PLAYER_VIEW_CLASS =
             "com.google.android.libraries.youtube.player.ui.PlayerView";
     private static final double DEFAULT_SOURCE_WIDTH = 0.25d;
@@ -78,7 +67,6 @@ public final class MagnifierRecon {
     private static final double DEFAULT_ZOOM_WIDTH = 0.40d;
     private static final int MAX_BITMAP_EDGE = 4096;
     private static final int SIGNATURE_GRID_SIZE = 16;
-    private static final WeakHashMap<View, String> LAST_LAYOUTS = new WeakHashMap<>();
     private static final WeakHashMap<View, Boolean> WATCHED_DECORS = new WeakHashMap<>();
     private static final WeakHashMap<View, Boolean> KNOWN_DECORS = new WeakHashMap<>();
     private static final WeakHashMap<View, View> CONTROL_ANCHORS = new WeakHashMap<>();
@@ -131,82 +119,6 @@ public final class MagnifierRecon {
         return current.onStockTouchEvent(event);
     }
 
-    /**
-     * Fork-owned debug gate for the magnifier diagnostics. The weekly upstream sync overlays this
-     * file onto upstream's extension tree, where the shared settings API has migrated the boolean
-     * DEBUG to the enum DEBUG_LEVEL (see issue #22), while the branch base still exposes
-     * Settings.DEBUG. Neither symbol exists in both trees, so the toggle is resolved at runtime and
-     * read live: prefer Settings.DEBUG, fall back to Settings.DEBUG_LEVEL != DISABLED, and fail
-     * closed (no logging) if neither exists.
-     */
-    private static boolean isDebugLoggingEnabled() {
-        try {
-            final Class<?> settings = Class.forName("app.morphe.extension.youtube.settings.Settings");
-            Object setting;
-            try {
-                setting = settings.getField("DEBUG").get(null);
-            } catch (NoSuchFieldException debugLevelOnly) {
-                // Upstream replaced the boolean DEBUG setting with the DEBUG_LEVEL enum.
-                setting = settings.getField("DEBUG_LEVEL").get(null);
-            }
-            final Object value = setting.getClass().getMethod("get").invoke(setting);
-            if (value instanceof Boolean) return (Boolean) value;
-            return value != null && !"DISABLED".equals(value.toString());
-        } catch (Throwable ignored) {
-            return false;
-        }
-    }
-
-    private static void logPerf(String message) {
-        if (isDebugLoggingEnabled()) Log.i(PERF_TAG, message);
-    }
-
-    // TEST-ONLY gate logging, see GATE_TOUCH_PROP above.
-    private static boolean resolveGateTouchLogging() {
-        boolean enabled = true;
-        String source = "default";
-        try {
-            Method get = Class.forName("android.os.SystemProperties")
-                    .getMethod("get", String.class);
-            Object raw = get.invoke(null, GATE_TOUCH_PROP);
-            String value = raw == null ? "" : raw.toString().trim();
-            if (!value.isEmpty()) {
-                enabled = !"0".equals(value) && !"false".equalsIgnoreCase(value);
-                source = "property";
-            }
-        } catch (Throwable t) {
-            // Fail open and never rethrow: a blocked hidden member surfaces as an Error
-            // (NoSuchMethodError, IllegalAccessError, ExceptionInInitializerError,
-            // NoClassDefFoundError), which must not escape into the touch path below.
-            enabled = true;
-            source = "reflection-failed:" + t.getClass().getSimpleName();
-        }
-        Log.i(TOUCH_TAG, "gate-logging=" + enabled + " source=" + source + " prop=" + GATE_TOUCH_PROP);
-        return enabled;
-    }
-
-    private static boolean gateTouchLogging() {
-        if (gateTouchLoggingResolved == null) gateTouchLoggingResolved = resolveGateTouchLogging();
-        return gateTouchLoggingResolved;
-    }
-
-    private static void logTouch(String message) {
-        if (gateTouchLogging() || isDebugLoggingEnabled()) Log.i(TOUCH_TAG, message);
-    }
-
-    /** Short action name for the touch trail, so one line stays readable per gesture transition. */
-    private static String actionName(int action) {
-        switch (action) {
-            case MotionEvent.ACTION_DOWN: return "DOWN";
-            case MotionEvent.ACTION_MOVE: return "MOVE";
-            case MotionEvent.ACTION_UP: return "UP";
-            case MotionEvent.ACTION_CANCEL: return "CANCEL";
-            case MotionEvent.ACTION_POINTER_DOWN: return "POINTER_DOWN";
-            case MotionEvent.ACTION_POINTER_UP: return "POINTER_UP";
-            default: return "other(" + action + ")";
-        }
-    }
-
     private static boolean isValidSourceGeometry(float left, float top, float width, float height) {
         return Float.isFinite(left) && Float.isFinite(top) && Float.isFinite(width)
                 && Float.isFinite(height) && left >= 0f && top >= 0f
@@ -246,7 +158,6 @@ public final class MagnifierRecon {
     public static void onPlayerControlsInitialized(View controlsView) {
         final Activity activity = Utils.getActivity();
         if (activity == null || activity.isFinishing() || activity.getWindow() == null) {
-            Log.w(TAG, "Player controls initialized without an active Activity/window");
             return;
         }
 
@@ -328,7 +239,6 @@ public final class MagnifierRecon {
         }
         CONTROL_ANCHORS.remove(decorView);
         KNOWN_DECORS.remove(decorView);
-        LAST_LAYOUTS.remove(decorView);
     }
 
     private static void unwatchDecor(View decorView) {
@@ -357,19 +267,9 @@ public final class MagnifierRecon {
             }
             return;
         }
-        final StringBuilder snapshot = new StringBuilder();
         final SurfaceView[] largestSurface = new SurfaceView[1];
         final int[] largestArea = new int[1];
-        inspectTree(decorView, snapshot, largestSurface, largestArea);
-        final String value = snapshot.length() == 0 ? "none" : snapshot.toString();
-        if (!value.equals(LAST_LAYOUTS.get(decorView))) {
-            LAST_LAYOUTS.put(decorView, value);
-            if (snapshot.length() == 0) {
-                Log.i(TAG, "no SurfaceView or TextureView under decor view");
-            } else {
-                for (String line : value.split("\\n")) Log.i(TAG, line);
-            }
-        }
+        inspectTree(decorView, largestSurface, largestArea);
 
         PlayerType currentType = PlayerType.getCurrent();
         if (!isWatchSurfaceType(currentType)) {
@@ -415,45 +315,24 @@ public final class MagnifierRecon {
                 || type == PlayerType.WATCH_WHILE_SLIDING_FULLSCREEN_DISMISSED;
     }
 
-    private static void inspectTree(View view, StringBuilder snapshot,
-                                    SurfaceView[] largestSurface, int[] largestArea) {
-        if (view instanceof SurfaceView || view instanceof TextureView) {
-            final int[] location = new int[2];
-            view.getLocationOnScreen(location);
-            final String secure = view instanceof SurfaceView
-                    ? surfaceSecureState((SurfaceView) view)
-                    : "not-applicable";
-
-            if (snapshot.length() > 0) snapshot.append('\n');
-            snapshot.append("surface class=").append(view.getClass().getName())
-                    .append(" size=").append(view.getWidth()).append("x").append(view.getHeight())
-                    .append(" positionOnScreen=").append(location[0]).append(',').append(location[1])
-                    .append(" isSecure=").append(secure)
-                    .append(" parentChain=").append(parentChain(view));
-            if (view instanceof SurfaceView) {
-                final SurfaceView surface = (SurfaceView) view;
-                final Rect frame = surface.getHolder().getSurfaceFrame();
-                snapshot.append(" surfaceFrame=").append(frame);
-                final VideoSize videoSize = readVideoSize(surface);
-                snapshot.append(" videoSize=").append(videoSize == null
-                        ? "unavailable" : videoSize.width + "x" + videoSize.height);
-                final int area = view.getWidth() * view.getHeight();
-                if (area > largestArea[0]) {
-                    largestArea[0] = area;
-                    largestSurface[0] = surface;
-                }
+    private static void inspectTree(View view, SurfaceView[] largestSurface, int[] largestArea) {
+        if (view instanceof SurfaceView) {
+            final int area = view.getWidth() * view.getHeight();
+            if (area > largestArea[0]) {
+                largestArea[0] = area;
+                largestSurface[0] = (SurfaceView) view;
             }
         }
 
         if (view instanceof ViewGroup) {
             final ViewGroup group = (ViewGroup) view;
             for (int index = 0; index < group.getChildCount(); index++) {
-                inspectTree(group.getChildAt(index), snapshot, largestSurface, largestArea);
+                inspectTree(group.getChildAt(index), largestSurface, largestArea);
             }
         }
     }
 
-    /** Read media dimensions through YouTube's named PlayerView interface, for diagnostics only. */
+    /** Read media dimensions through YouTube's named PlayerView interface. */
     private static VideoSize readVideoSize(View view) {
         View current = view;
         while (current != null) {
@@ -469,9 +348,8 @@ public final class MagnifierRecon {
                         final int width = ((Number) widthMethod.invoke(renderer)).intValue();
                         final int height = ((Number) heightMethod.invoke(renderer)).intValue();
                         if (width > 0 && height > 0) return new VideoSize(width, height);
-                    } catch (ReflectiveOperationException | RuntimeException exception) {
-                        Log.d(TAG, "YouTube video-size diagnostic unavailable: "
-                                + exception.getClass().getSimpleName());
+                    } catch (ReflectiveOperationException | RuntimeException ignored) {
+                        // The video size is optional; PixelCopy still works without it.
                     }
                 }
                 type = type.getSuperclass();
@@ -661,10 +539,10 @@ public final class MagnifierRecon {
                     }
                 };
         private boolean lastSurfaceValid;
-        private final Runnable metricsReporter = new Runnable() {
+        private final Runnable stateGuard = new Runnable() {
             @Override public void run() {
                 if (stopped) return;
-                reportMetrics();
+                reconcileVideoState("state-guard");
                 handler.postDelayed(this, 1000L);
             }
         };
@@ -683,12 +561,8 @@ public final class MagnifierRecon {
         private boolean zoomHiddenForUnsafeBounds;
         private boolean geometryInitialized;
         private boolean stylePanelOpen;
-        /** Last visibility mirrored onto the affordance, so the decision log fires only on change. */
         private int affordanceMirroredVisibility = View.GONE;
-        /** Last alpha applied to the affordance, so a drifted alpha is corrected and logged once. */
         private float affordanceMirroredAlpha;
-        /** Last side the affordance was placed on, so the side decision is logged once per change. */
-        private String affordancePlacedSide = "";
         /**
          * The entry follows the chrome's own fade: the live alpha YouTube is animating is sampled
          * from the anchor and the containers above it on every pre-draw, so the pencil dims in
@@ -710,22 +584,10 @@ public final class MagnifierRecon {
          */
         private final float[] affordanceChromePeak = new float[CHROME_CHAIN_DEPTH + 1];
         /**
-         * Last alpha written to the decision log: the line fires on a state change and on every
-         * further 5% of a fade, so a fade is traceable without one line per frame.
-         */
-        private float affordanceLoggedAlpha = 1f;
-        /**
          * ConstantState of the stock anchor background last installed on the affordance. Null while
          * nothing has been applied yet, so the first eligible pre-draw pass installs the clone.
          */
         private Drawable.ConstantState affordanceBackgroundState;
-        /**
-         * True once the outcome for the current anchor background state has been logged, so the
-         * decision line fires once per state. Set when the no-background skip line is emitted and
-         * reset whenever the mirrored background is cleared; the applied and clone-failure paths
-         * are gated by the {@link #affordanceBackgroundState} compare instead.
-         */
-        private boolean affordanceBackgroundLoggedForState;
         private boolean zoomInPlayerLayer;
         private boolean forwardingNormalTap;
         private boolean normalLongPressDragging;
@@ -735,7 +597,6 @@ public final class MagnifierRecon {
         private boolean oneShotFastRefresh;
         private CaptureMode captureMode;
         private VideoState playerState;
-        private String modeReason = "initial-state-unavailable-default-fast";
         private int generation;
         private int desiredBitmapWidth;
         private int desiredBitmapHeight;
@@ -744,18 +605,7 @@ public final class MagnifierRecon {
         private int displayedBuffer = -1;
         private int nextBuffer;
         private long lastFrameSignature = Long.MIN_VALUE;
-        private int secondCopies;
-        private int secondUniqueFrames;
-        private int secondDuplicateFrames;
-        private int secondBusyVsyncs;
-        private long secondLatencyTotalMs;
-        private long secondLatencyMaxMs;
-        private long lastCopyMs;
-        private long secondStartMs;
-        private long lastErrorLogMs;
-        private String lastRequestReason = "initial";
         private String lastGeometry = "";
-        private String lastPosition = "";
         private float normalDownRawX;
         private float normalDownRawY;
         private float normalZoomLeft;
@@ -770,7 +620,6 @@ public final class MagnifierRecon {
         private float claimDownRawY;
         private float claimZoomLeft;
         private float claimZoomTop;
-        private long claimMoveLogMs;
         // Rule (4): a claim is refused once the long-press/2x window has already opened, so a
         // long-press-then-drag can never be turned into a magnifier drag.
         private long claimDownAtMs;
@@ -788,28 +637,13 @@ public final class MagnifierRecon {
         private int[] affordanceAnchorAt;
         private int[] affordancePlayerAt;
         private int[] affordanceDecorAt;
-        // Whether the zoom window currently has an OnTouchListener installed. Set only where the
-        // listener is actually set, so the diagnostic line can report it without any framework call.
-        private boolean windowTouchListenerInstalled;
         /**
          * Child of the chosen player layer that leads down to the stock controls anchor (the
-         * fullscreen button, VERIFIED). That this branch is an ancestor of the whole stock controls
-         * container, not only of the fullscreen sub-branch, is UNVERIFIED; the TEST-ONLY z-order
-         * identity line reports it at runtime.
+         * fullscreen button, VERIFIED).
          */
         private View zoomLayerBranch;
-        // PLAN A z-order state: re-entrancy guard for the index re-assert, and the last line printed
-        // by the TEST-ONLY z-order probe (one log per change, never per frame). The lastZoom* fields
-        // are that probe's change detector: they hold every value it reports which can change, so the
-        // identity string (and its resource-name lookup) is only built when one of them has.
+        // PLAN A z-order state: re-entrancy guard for the index re-assert.
         private boolean zoomIndexReasserting;
-        private String lastZoomLayerIdentity = "";
-        private ViewGroup lastZoomIdentityLayer;
-        private int lastZoomIdentityWindowIndex = -1;
-        private int lastZoomIdentityBranchIndex = -1;
-        private float lastZoomIdentityWindowElevation = -1f;
-        private float lastZoomIdentityBranchElevation = -1f;
-        private boolean lastZoomIdentityInPlayerLayer;
         private Rect lastCrop = new Rect();
         private float sourceLeftFraction = 0.375f;
         private float sourceTopFraction = 0.5f;
@@ -828,7 +662,6 @@ public final class MagnifierRecon {
             normalLongPressDragging = true;
             normalZoomLeft = zoomLeftFraction;
             normalZoomTop = zoomTopFraction;
-            logPerf("zoom-window-move-start reason=long-press controls-gesture=blocked");
         };
         private int borderThicknessDp = 2;
         private int borderOpacity = 100;
@@ -839,10 +672,6 @@ public final class MagnifierRecon {
         private final String[] borderColorNames = new String[]{
                 "White", "Cyan", "Yellow", "Red", "Green", "Orange", "Magenta", "Black"};
         private RectF videoRectOnSurface = new RectF();
-        private int lastVideoWidth;
-        private int lastVideoHeight;
-        private int lastBufferWidth;
-        private int lastBufferHeight;
 
         Prototype(ViewGroup decor, SurfaceView surface, View playerControlsAnchor) {
             this.decor = decor;
@@ -859,13 +688,6 @@ public final class MagnifierRecon {
             this.playerGearButton = playerGearId == 0 ? null : decor.findViewById(playerGearId);
             this.affordanceAnchor = playerControlsAnchor != null ? playerControlsAnchor
                     : playerGearButton;
-            if (affordanceAnchor == playerControlsAnchor && playerControlsAnchor != null) {
-                logTouch("affordance-anchor source=fullscreen");
-            } else if (affordanceAnchor == playerGearButton && playerGearButton != null) {
-                logTouch("affordance-anchor source=gear-fallback");
-            } else {
-                logTouch("affordance-anchor source=none static-fallback");
-            }
             final UiState restored = savedUiState;
             if (restored != null && isValidSourceGeometry(restored.sourceLeft, restored.sourceTop,
                     restored.sourceWidth, restored.sourceHeight)) {
@@ -939,7 +761,6 @@ public final class MagnifierRecon {
             zoomWindow.setBackgroundColor(Color.TRANSPARENT);
             zoomWindow.setContentDescription("Magnifier zoom window; drag body or resize sides in edit mode");
             zoomWindow.setOnTouchListener(this::onZoomTouch);
-            windowTouchListenerInstalled = true;
 
             zoomImage = new ImageView(decor.getContext());
             zoomImage.setScaleType(ImageView.ScaleType.FIT_CENTER);
@@ -992,7 +813,6 @@ public final class MagnifierRecon {
             // pixels drawn in either magnifier state, while the overlay's other children render), so the
             // entry no longer depends on any ImageView drawable pipeline.
             editModeButton = new AffordanceView(decor.getContext());
-            logTouch("affordance-view path=AffordanceView");
             editModeButton.setTag("morphe.magnifier.2b.edit-icon");
             editModeButton.setContentDescription("Edit magnifier");
             // Geometry mirrors the settings gear button: a square 48 dp touch box with a 24 dp glyph
@@ -1060,7 +880,6 @@ public final class MagnifierRecon {
                 affordanceAnchor.addOnAttachStateChangeListener(affordanceAnchorAttachListener);
             }
             applyBorderStyle();
-            secondStartMs = SystemClock.elapsedRealtime();
             captureMode = CaptureMode.IDLE;
             lastCaptureVisible = isCaptureTargetVisible();
         }
@@ -1263,7 +1082,6 @@ public final class MagnifierRecon {
             lastGeometry = "";
             updatePositionAndGeometry();
             if (!inFlight) requestCopy("reset-defaults");
-            logPerf("geometry reset reason=style-panel-reset");
             rememberUiState();
         }
 
@@ -1377,8 +1195,6 @@ public final class MagnifierRecon {
             if (action == MotionEvent.ACTION_UP) {
                 chrome.setAlpha(1f);
                 if (!chromeDragging) button.performClick();
-                else logPerf("edit-toolbar-moved left=" + chromeLeftFraction
-                        + " top=" + chromeTopFraction);
                 chromeDragging = false;
                 return true;
             }
@@ -1399,7 +1215,7 @@ public final class MagnifierRecon {
         /**
          * Places the edit affordance immediately beside its stock anchor: left of the fullscreen
          * button when safe space permits, otherwise to its right. When only the gear is available it
-         * remains the placement anchor as a logged fallback. The touch box matches that anchor.
+         * remains the placement anchor as a fallback. The touch box matches that anchor.
          */
         /**
          * Registers the entry pass on the window's observer. Idempotent: the anchor's attach-state
@@ -1430,8 +1246,6 @@ public final class MagnifierRecon {
             }
             updateOverlayElevation();
             if (affordanceAnchor == null) {
-                Log.w(TAG, "YouTube fullscreen and gear views not found; using top-right"
-                        + " edit-icon fallback");
                 if (affordancePlayerAt == null) affordancePlayerAt = new int[2];
                 if (affordanceDecorAt == null) affordanceDecorAt = new int[2];
                 if (affordanceGeometryRect == null) affordanceGeometryRect = new Rect();
@@ -1505,12 +1319,6 @@ public final class MagnifierRecon {
             final boolean leftFits = left == leftCandidate;
             final int right = clamp(anchorAt[0] + width, safePlayer.left, safePlayer.right - width);
             final int placedLeft = leftFits ? left : right;
-            final String side = leftFits ? "left" : "right";
-            if (!side.equals(affordancePlacedSide)) {
-                affordancePlacedSide = side;
-                logTouch("affordance-placement side=" + side + " anchor="
-                        + (affordanceAnchor == playerControlsAnchor ? "fullscreen" : "gear-fallback"));
-            }
             if (editModeButton.getParent() != overlay) {
                 if (editModeButton.getParent() instanceof ViewGroup) {
                     ((ViewGroup) editModeButton.getParent()).removeView(editModeButton);
@@ -1532,9 +1340,7 @@ public final class MagnifierRecon {
         /**
          * Sole affordance mirror path. Applies the derived state and self-heals any drift on the same
          * pass: if the anchor is shown while the entry is not VISIBLE at the same alpha, the entry is
-         * corrected here instead of waiting for another event. The decision log fires on a state
-         * change and on every further 5% of a fade, so a fade is traceable in a handful of lines
-         * instead of one line per frame.
+         * corrected here instead of waiting for another event.
          */
         private void mirrorAnchorOntoAffordance(float anchorAlpha, boolean anchorShown) {
             final int visibility = anchorShown ? View.VISIBLE : View.GONE;
@@ -1545,13 +1351,6 @@ public final class MagnifierRecon {
                     || alpha != affordanceMirroredAlpha) {
                 editModeButton.setAlpha(alpha);
                 editModeButton.setVisibility(visibility);
-                final boolean stepped = Math.abs(alpha - affordanceLoggedAlpha) >= 0.05f;
-                if (visibility != affordanceMirroredVisibility || stepped) {
-                    affordanceLoggedAlpha = alpha;
-                    logPerf("affordance-mirror visibility="
-                            + (visibility == View.VISIBLE ? "VISIBLE" : "GONE")
-                            + " anchorAlpha=" + anchorAlpha);
-                }
             }
             affordanceMirroredVisibility = visibility;
             affordanceMirroredAlpha = alpha;
@@ -1595,15 +1394,10 @@ public final class MagnifierRecon {
             final Drawable.ConstantState state = source == null ? null : source.getConstantState();
             if (state == null) {
                 // The anchor exposes no snapshottable background: mirror the absence so the
-                // affordance never keeps a stale copy, and report the reason once per state.
+                // affordance never keeps a stale copy.
                 if (affordanceBackgroundState != null) {
                     editModeButton.setBackground(null);
                     affordanceBackgroundState = null;
-                    affordanceBackgroundLoggedForState = false;
-                }
-                if (!affordanceBackgroundLoggedForState) {
-                    affordanceBackgroundLoggedForState = true;
-                    logPerf("affordance-background skipped reason=anchor-has-no-background");
                 }
                 return;
             }
@@ -1612,22 +1406,16 @@ public final class MagnifierRecon {
             // attempted at most once per state; only the app replacing the drawable re-triggers it.
             affordanceBackgroundState = state;
             Drawable clone = null;
-            boolean logged = false;
             try {
                 // newDrawable() hands the affordance its own instance and mutate() isolates the
                 // copied state, so the anchor's own hotspot/pressed state is never shared.
                 final Drawable created = state.newDrawable(decor.getResources());
                 if (created != null) clone = created.mutate();
-            } catch (Throwable t) {
+            } catch (Throwable ignored) {
                 // Never rethrow into the pre-draw pass: a failed clone only costs the highlight.
-                logPerf("affordance-background skipped reason=" + t.getClass().getSimpleName());
-                logged = true;
             }
             if (clone != null) {
                 editModeButton.setBackground(clone);
-                logPerf("affordance-background applied source=" + source.getClass().getSimpleName());
-            } else if (!logged) {
-                logPerf("affordance-background skipped reason=clone-returned-null");
             }
         }
 
@@ -1667,7 +1455,6 @@ public final class MagnifierRecon {
             handler.postDelayed(controlsHideEnforcer, 250L);
             zoomWindow.invalidate();
             updatePositionAndGeometry();
-            logPerf("edit-mode=true reason=edit-entry enabled=" + enabled);
             rememberUiState();
         }
 
@@ -1687,7 +1474,6 @@ public final class MagnifierRecon {
             restorePlayerControls();
             updatePositionAndGeometry();
             if (enabled && !inFlight) requestCopy("edit-done");
-            logPerf("edit-mode=false reason=done-source-locked=true");
             rememberUiState();
         }
 
@@ -1696,7 +1482,6 @@ public final class MagnifierRecon {
             stylePanelOpen = !stylePanelOpen;
             setStylePanelVisible(stylePanelOpen);
             updatePositionAndGeometry();
-            logPerf("style-panel=" + (stylePanelOpen ? "expanded" : "collapsed"));
             rememberUiState();
         }
 
@@ -1726,20 +1511,19 @@ public final class MagnifierRecon {
                 sourceOutline.setClickable(editMode);
                 updatePlayerObserver(VideoState.getOnChange(), "addObserver", videoStateObserver);
                 updatePlayerObserver(PlayerType.getOnChange(), "addObserver", playerTypeObserver);
-                handler.postDelayed(metricsReporter, 1000L);
+                handler.postDelayed(stateGuard, 1000L);
                 onVideoStateChanged(VideoState.getCurrent(), "user-toggle-on");
                 if (captureMode == CaptureMode.PLAYING) scheduleVsync();
                 else requestCopy("toggle-on");
             } else {
                 cancelVsync();
                 handler.removeCallbacks(pausedPoll);
-                handler.removeCallbacks(metricsReporter);
+                handler.removeCallbacks(stateGuard);
                 frameCallbackPending = false;
                 updatePlayerObserver(VideoState.getOnChange(), "removeObserver", videoStateObserver);
                 updatePlayerObserver(PlayerType.getOnChange(), "removeObserver", playerTypeObserver);
                 zoomWindow.setVisibility(View.GONE);
                 zoomWindow.setOnTouchListener(null);
-                windowTouchListenerInstalled = false;
                 sourceOutline.setVisibility(View.GONE);
                 sourceOutline.setClickable(false);
                 sourceOutline.setOnTouchListener(null);
@@ -1754,9 +1538,6 @@ public final class MagnifierRecon {
                 }
             }
             updatePositionAndGeometry();
-            logPerf("mode=" + (enabled ? "ON" : "OFF")
-                    + " reason=user-toggle viewsRemoved=" + !enabled
-                    + " loopsCancelled=" + !enabled + " editMode=" + editMode);
         }
 
         /** The entry glyph carries the magnifier's own state; the affordance view is hidden while editing. */
@@ -1767,7 +1548,6 @@ public final class MagnifierRecon {
         private void onNewVideo(String videoId) {
             if (editMode) exitEditMode();
             if (enabled) disableMagnifier();
-            Log.i(TAG, "new video id observed; magnifier reset to OFF");
         }
 
         private void hidePlayerControls() {
@@ -1858,7 +1638,7 @@ public final class MagnifierRecon {
                 cancelVsync();
                 handler.removeCallbacks(pausedPoll);
                 handler.removeCallbacks(visibilityRetry);
-                handler.removeCallbacks(metricsReporter);
+                handler.removeCallbacks(stateGuard);
                 zoomWindow.setVisibility(View.GONE);
                 sourceOutline.setVisibility(View.GONE);
                 touchShield.setVisibility(View.GONE);
@@ -1866,17 +1646,14 @@ public final class MagnifierRecon {
                 chrome.setVisibility(View.GONE);
                 if (isPlayerHostVisible()) updateEditModeButtonPosition();
                 else mirrorAnchorOntoAffordance(0f, false);
-                logPerf("capture-visible=false reason=" + reason
-                        + " playerType=" + PlayerType.getCurrent());
             } else {
                 chrome.setVisibility(editMode ? View.VISIBLE : View.GONE);
                 zoomWindow.setVisibility(enabled ? View.VISIBLE : View.GONE);
                 sourceOutline.setVisibility(enabled && editMode ? View.VISIBLE : View.GONE);
                 touchShield.setVisibility(editMode ? View.VISIBLE : View.GONE);
                 updateEditModeButtonPosition();
-                handler.removeCallbacks(metricsReporter);
-                handler.postDelayed(metricsReporter, 1000L);
-                logPerf("capture-visible=true reason=" + reason);
+                handler.removeCallbacks(stateGuard);
+                handler.postDelayed(stateGuard, 1000L);
                 if (VideoState.getCurrent() == VideoState.PLAYING || VideoState.getCurrent() == null) {
                     onVideoStateChanged(VideoState.getCurrent(), "visible-again:" + reason);
                 } else if (VideoState.getCurrent() == VideoState.PAUSED) {
@@ -1908,8 +1685,6 @@ public final class MagnifierRecon {
             if (enabled) disableMagnifier();
             if (editMode) exitEditMode();
             stop();
-            Log.i(TAG, "magnifier session torn down reason=" + reason);
-            logPerf("session=OFF reason=" + reason + " viewsRemoved=true loopsCancelled=true");
         }
 
         private boolean onSourceTouch(View view, MotionEvent event) {
@@ -2064,7 +1839,6 @@ public final class MagnifierRecon {
             // arbitrated above the children by onStockTouchIntercept; taps, double-taps and
             // long-press/2x must reach the player exactly as if the window were not there.
             if (!editMode) {
-                logTouch("window-touch normal-mode action=" + actionName(event.getActionMasked()));
                 return false;
             }
             // Brief item 4 asks edit-mode touches to disallow ancestor interception. The window is
@@ -2247,28 +2021,6 @@ public final class MagnifierRecon {
          */
         boolean onStockTouchIntercept(MotionEvent event) {
             final int action = event.getActionMasked();
-            // Touch trail, DOWN only and before any state mutation: what the stock stream sees, what
-            // the window looks like at that moment, and which view would receive the DOWN.
-            // TODO(TEST-ONLY-GATE-LOGGING): revert this guard to `&& isDebugLoggingEnabled()`
-            // before merge/release; see GATE_TOUCH_PROP above.
-            if (action == MotionEvent.ACTION_DOWN && (gateTouchLogging() || isDebugLoggingEnabled())) {
-                final int downRawX = Math.round(event.getRawX());
-                final int downRawY = Math.round(event.getRawY());
-                // Diagnostic-only: this extra claimDenyReason() writes the claimWindowRect field, but
-                // the real call in the DOWN branch recomputes the same rect from the same rounded raw point.
-                final String downDenyReason = claimDenyReason(event, downRawX, downRawY);
-                logTouch("down raw=" + downRawX + "," + downRawY
-                        + " window=" + windowScreenRect()
-                        + " inPlayerLayer=" + zoomInPlayerLayer
-                        + " editMode=" + editMode
-                        + " windowListener=" + (windowTouchListenerInstalled ? "installed" : "none")
-                        + " windowClickable=" + zoomWindow.isClickable()
-                        + " windowFocusable=" + zoomWindow.isFocusable()
-                        + " controlsShown=" + playerControlsAnchor.isShown()
-                        + " claim=" + (downDenyReason == null
-                                ? "candidate-pending" : "deny:" + downDenyReason)
-                        + " hit=" + touchHitChain(downRawX, downRawY));
-            }
             // A new DOWN always ends any previous claim, so nothing can survive into the next gesture
             // and a DOWN is never silently consumed as an unexpected action.
             if (action == MotionEvent.ACTION_DOWN && (claimState != CLAIM_IDLE || claimSwallowing)) {
@@ -2282,12 +2034,10 @@ public final class MagnifierRecon {
                     }
                     moveClaimedWindow(event.getRawX() - claimDownRawX,
                             event.getRawY() - claimDownRawY);
-                    logClaimMove("claim=drag left=" + zoomLeftFraction + " top=" + zoomTopFraction);
                     return true;
                 }
                 if (action == MotionEvent.ACTION_UP) {
                     endClaim("up-after-claim");
-                    logControlsAfterGesture();
                     return swallow(action);
                 }
                 endClaim(action == MotionEvent.ACTION_CANCEL ? "action-cancel" : "unexpected-action");
@@ -2298,7 +2048,6 @@ public final class MagnifierRecon {
                 final String denyReason = claimDenyReason(event,
                         Math.round(event.getRawX()), Math.round(event.getRawY()));
                 if (denyReason != null) {
-                    logClaim("deny=down reason=" + denyReason);
                     return passThrough(action);
                 }
                 claimState = CLAIM_PENDING;
@@ -2307,8 +2056,6 @@ public final class MagnifierRecon {
                 claimDownAtMs = event.getDownTime();
                 claimZoomLeft = zoomLeftFraction;
                 claimZoomTop = zoomTopFraction;
-                logClaim("pending=down inside-window raw=" + Math.round(claimDownRawX) + ","
-                        + Math.round(claimDownRawY) + " window=" + claimWindowRect.toShortString());
                 return passThrough(action);
             }
             if (action == MotionEvent.ACTION_POINTER_DOWN) {
@@ -2328,8 +2075,6 @@ public final class MagnifierRecon {
                 final long heldMs = event.getEventTime() - claimDownAtMs;
                 if (heldMs >= claimLongPressTimeout) {
                     claimState = CLAIM_IDLE;
-                    logClaim("deny=slop-after-long-press heldMs=" + heldMs
-                            + " longPressTimeout=" + claimLongPressTimeout);
                     return false;
                 }
                 // Every other precondition is re-checked too: visibility, alpha and the view under
@@ -2338,19 +2083,15 @@ public final class MagnifierRecon {
                         Math.round(claimDownRawX), Math.round(claimDownRawY));
                 if (slopDenyReason != null) {
                     claimState = CLAIM_IDLE;
-                    logClaim("deny=slop reason=" + slopDenyReason);
                     return false;
                 }
                 claimState = CLAIM_ACTIVE;
                 claimSwallowing = true;
-                logClaim("claim=active slop-exceeded dx=" + Math.round(dxPx)
-                        + " dy=" + Math.round(dyPx) + " slop=" + claimTouchSlop);
                 moveClaimedWindow(dxPx, dyPx);
                 return true;
             }
             if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) {
                 claimState = CLAIM_IDLE;
-                logControlsAfterGesture();
             }
             return passThrough(action);
         }
@@ -2362,14 +2103,7 @@ public final class MagnifierRecon {
          * onTouchEvent is left completely untouched.
          */
         boolean onStockTouchEvent(MotionEvent event) {
-            if (!claimSwallowing) {
-                final int passthroughAction = event.getActionMasked();
-                if (passthroughAction == MotionEvent.ACTION_UP
-                        || passthroughAction == MotionEvent.ACTION_CANCEL) {
-                    logTouch("up-not-swallowed action=" + actionName(passthroughAction));
-                }
-                return false;
-            }
+            if (!claimSwallowing) return false;
             final int action = event.getActionMasked();
             if (action == MotionEvent.ACTION_MOVE) {
                 if (event.getPointerCount() > 1) {
@@ -2379,7 +2113,6 @@ public final class MagnifierRecon {
                 if (claimState == CLAIM_ACTIVE) {
                     moveClaimedWindow(event.getRawX() - claimDownRawX,
                             event.getRawY() - claimDownRawY);
-                    logClaimMove("claim=drag left=" + zoomLeftFraction + " top=" + zoomTopFraction);
                 }
                 return true;
             }
@@ -2401,8 +2134,6 @@ public final class MagnifierRecon {
             if (claimState != CLAIM_ACTIVE) return;
             claimState = CLAIM_IDLE;
             rememberUiState();
-            logClaim("claim=drag-end reason=" + reason + " left=" + zoomLeftFraction
-                    + " top=" + zoomTopFraction);
         }
 
         /** Moves the window by the claimed drag delta, reusing the existing clamp/layout path. */
@@ -2427,17 +2158,11 @@ public final class MagnifierRecon {
         private void applyZoomWindowTouchMode() {
             final boolean passthrough = !editMode;
             zoomWindow.setOnTouchListener(passthrough ? null : this::onZoomTouch);
-            windowTouchListenerInstalled = !passthrough;
-            logClaim("touch-mode=" + (passthrough ? "normal-passthrough" : "window-owns")
-                    + " editMode=" + editMode + " inPlayerLayer=" + zoomInPlayerLayer
-                    + " listenerInstalled=" + windowTouchListenerInstalled);
         }
 
         private void attachZoomWindowToPlayerLayer() {
             final ViewGroup parent = findZoomWindowPlayerLayer();
             if (parent == null) {
-                logClaim("attach=overlay reason=no-player-frame-layer controls-parent="
-                        + classNameOf(playerControlsAnchor.getParent()));
                 attachZoomWindowToOverlay();
                 return;
             }
@@ -2456,8 +2181,6 @@ public final class MagnifierRecon {
             parent.addView(zoomWindow, index, new FrameLayout.LayoutParams(1, 1));
             zoomInPlayerLayer = true;
             normalZoomLayer = parent;
-            logClaim("attach=player-layer-below-controls layer=" + classNameOf(parent)
-                    + " index=" + index + " controls=" + classNameOf(playerControlsAnchor));
             applyZoomWindowTouchMode();
         }
 
@@ -2483,8 +2206,6 @@ public final class MagnifierRecon {
          */
         private void applyZoomWindowElevation() {
             zoomWindow.setElevation(0f);
-            logClaim("z-order=index-order elevation=0.0 overlayElevation="
-                    + overlay.getElevation());
         }
 
         /**
@@ -2513,68 +2234,6 @@ public final class MagnifierRecon {
                 normalZoomLayer.addView(zoomWindow, insertIndex, new FrameLayout.LayoutParams(1, 1));
             } finally {
                 zoomIndexReasserting = false;
-            }
-            logClaimMove("z-order=index-reassert layer=" + classNameOf(normalZoomLayer)
-                    + " index=" + branchIndex);
-        }
-
-        /**
-         * TEST-ONLY runtime proof for the z-order work: which view really is the controls branch,
-         * and whether the parent/index/elevation order is what Z-ORDER intends. Same gate as
-         * GATE_TOUCH_PROP. Called from every geometry pass, including per MOVE during a drag, so the
-         * reported values are compared first and the identity string is only built when one of them
-         * changed; the line is still printed once per real change and can never log per frame.
-         * TODO(TEST-ONLY-GATE-LOGGING): remove before merge.
-         */
-        private void logZoomLayerIdentity() {
-            if (!gateTouchLogging() && !isDebugLoggingEnabled()) return;
-            final ViewGroup layer = normalZoomLayer;
-            // Change detector: the parent, the two child indices, the two elevations and the layer
-            // flag are every input of the line that can change while the reported parent stays put
-            // (the controls anchor view itself is final), so passing this point can only produce a
-            // different line. Four cheap reads and comparisons replace the build on the MOVE path.
-            final int windowIndex = layer == null ? -1 : layer.indexOfChild(zoomWindow);
-            final int branchIndex = layer == null || zoomLayerBranch == null ? -1
-                    : layer.indexOfChild(zoomLayerBranch);
-            final float windowElevation = zoomWindow.getElevation();
-            final float branchElevation = zoomLayerBranch == null ? -1f
-                    : zoomLayerBranch.getElevation();
-            if (layer == lastZoomIdentityLayer && windowIndex == lastZoomIdentityWindowIndex
-                    && branchIndex == lastZoomIdentityBranchIndex
-                    && windowElevation == lastZoomIdentityWindowElevation
-                    && branchElevation == lastZoomIdentityBranchElevation
-                    && zoomInPlayerLayer == lastZoomIdentityInPlayerLayer) {
-                return;
-            }
-            lastZoomIdentityLayer = layer;
-            lastZoomIdentityWindowIndex = windowIndex;
-            lastZoomIdentityBranchIndex = branchIndex;
-            lastZoomIdentityWindowElevation = windowElevation;
-            lastZoomIdentityBranchElevation = branchElevation;
-            lastZoomIdentityInPlayerLayer = zoomInPlayerLayer;
-            final String identity = "z-order parent=" + classNameOf(layer)
-                    + " windowIndex=" + windowIndex
-                    + " branchIndex=" + branchIndex
-                    + " windowElevation=" + windowElevation
-                    + " controlsElevation=" + branchElevation
-                    + " inPlayerLayer=" + zoomInPlayerLayer
-                    + " anchor=" + classNameOf(playerControlsAnchor)
-                    + " anchorId=" + resourceNameOf(playerControlsAnchor)
-                    + " anchorChain=" + parentChain(playerControlsAnchor);
-            if (identity.equals(lastZoomLayerIdentity)) return;
-            lastZoomLayerIdentity = identity;
-            Log.i(TOUCH_TAG, identity);
-        }
-
-        /** Resource entry name for the TEST-ONLY z-order line; never throws into the layout path. */
-        private String resourceNameOf(View view) {
-            if (view == null) return "null";
-            final int id = view.getId();
-            if (id == View.NO_ID) return "no-id";
-            try {
-                return decor.getResources().getResourceEntryName(id);
-            } catch (RuntimeException exception) {
-                return "unresolved:" + exception.getClass().getSimpleName();
             }
         }
 
@@ -2606,7 +2265,7 @@ public final class MagnifierRecon {
             }
             if (!claimWindowRect.contains(rawX, rawY)) return "down-outside-window";
             final View control = visibleStockControlAt(rawX, rawY);
-            if (control != null) return "stock-control-" + classNameOf(control);
+            if (control != null) return "stock-control";
             return null;
         }
 
@@ -2622,127 +2281,24 @@ public final class MagnifierRecon {
             normalTapEligible = false;
             if (wasActive) {
                 rememberUiState();
-                logClaim("claim=end reason=" + reason
-                        + " left=" + zoomLeftFraction + " top=" + zoomTopFraction);
-            } else {
-                logClaim("deny=end reason=" + reason);
             }
         }
 
-        /** Decision logging only: one line per gesture transition, never per frame. */
-        private void logClaim(String message) {
-            Log.i(TAG, "gesture " + message);
-        }
-
-        /** Drag logging is capped at two lines per second. */
-        private void logClaimMove(String message) {
-            final long now = SystemClock.elapsedRealtime();
-            if (now - claimMoveLogMs < 500L) return;
-            claimMoveLogMs = now;
-            logClaim(message);
-        }
-
-        private String classNameOf(Object view) {
-            return view == null ? "null" : view.getClass().getName();
-        }
-
-        /**
-         * Read-only hit test for the touch trail: the chain of views the framework would route a
-         * DOWN to, walking down from the decor (last child first, visible and shown children only)
-         * until a leaf, a View that is not a ViewGroup, or the depth cap. Called at most once per
-         * ACTION_DOWN, and only while the fork-owned debug gate is on.
-         */
-        private String touchHitChain(int screenX, int screenY) {
-            final StringBuilder chain = new StringBuilder();
-            final int[] location = new int[2];
-            final int maxDepth = 24;
-            View current = decor;
-            for (int depth = 0; current != null && depth < maxDepth; depth++) {
-                if (chain.length() > 0) chain.append(" > ");
-                chain.append(hitSegment(current));
-                if (!(current instanceof ViewGroup)) break;
-                final ViewGroup group = (ViewGroup) current;
-                View next = null;
-                for (int index = group.getChildCount() - 1; index >= 0; index--) {
-                    final View child = group.getChildAt(index);
-                    if (child == null || child.getVisibility() != View.VISIBLE) continue;
-                    if (!child.isShown()) continue;
-                    child.getLocationOnScreen(location);
-                    if (screenX < location[0] || screenY < location[1]
-                            || screenX >= location[0] + child.getWidth()
-                            || screenY >= location[1] + child.getHeight()) continue;
-                    next = child;
-                    break;
-                }
-                current = next;
-            }
-            return chain.toString();
-        }
-
-        /**
-         * One hit-chain segment: class, touch flags and view tag. The zoom window's listener state
-         * is reported once on the DOWN line from self-tracked state instead.
-         */
-        private String hitSegment(View view) {
-            return view.getClass().getSimpleName()
-                    + "[clickable=" + view.isClickable()
-                    + " focusable=" + view.isFocusable()
-                    + " tag=" + view.getTag() + "]";
-        }
-
-        /** Window rect in screen coordinates for the DOWN line; read-only. */
-        private String windowScreenRect() {
-            final int[] windowAt = new int[2];
-            zoomWindow.getLocationOnScreen(windowAt);
-            return windowAt[0] + "," + windowAt[1] + ","
-                    + (windowAt[0] + zoomWindow.getWidth()) + ","
-                    + (windowAt[1] + zoomWindow.getHeight());
-        }
-
-        /**
-         * Did the tap actually toggle the stock controls? Measured 400 ms after the gesture ended so
-         * the stock show/hide has started, without touching any stock code.
-         */
-        private void logControlsAfterGesture() {
-            // TODO(TEST-ONLY-GATE-LOGGING): revert before merge/release to
-            // `if (!isDebugLoggingEnabled()) return;`; see GATE_TOUCH_PROP above.
-            if (!(gateTouchLogging() || isDebugLoggingEnabled())) return;
-            handler.postDelayed(() -> logTouch("post-up controlsShown="
-                    + playerControlsAnchor.isShown()
-                    + " alpha=" + playerControlsAnchor.getAlpha()), 400L);
-        }
-
-        /** Pass-through decision for non-MOVE actions, so a passed DOWN/UP is never silent. */
         private boolean passThrough(int action) {
-            if (action != MotionEvent.ACTION_MOVE) {
-                logTouch("pass action=" + actionName(action) + " state=" + claimState);
-            }
             return false;
         }
 
-        /** Swallow decision for non-MOVE actions, so a swallowed UP is never silent. */
         private boolean swallow(int action) {
-            if (action != MotionEvent.ACTION_MOVE) {
-                logTouch("swallow action=" + actionName(action));
-            }
             return true;
         }
 
         private void attachZoomWindowToOverlay() {
             applyZoomWindowElevation();
-            final boolean attachmentChanged = zoomWindow.getParent() != overlay
-                    || zoomInPlayerLayer || normalZoomLayer != null;
             if (zoomWindow.getParent() == overlay) {
                 zoomInPlayerLayer = false;
-                // The window no longer lives in the player layer, so neither its parent nor its
-                // branch may stay stale for the TEST-ONLY identity line.
                 normalZoomLayer = null;
                 zoomLayerBranch = null;
                 applyZoomWindowTouchMode();
-                if (attachmentChanged) {
-                    logClaim("drag-unavailable-overlay-fallback actual stock target cannot be safely "
-                            + "arbitrated from decor overlay; stock gestures pass through");
-                }
                 return;
             }
             if (zoomWindow.getParent() instanceof ViewGroup) {
@@ -2756,10 +2312,6 @@ public final class MagnifierRecon {
             normalZoomLayer = null;
             zoomLayerBranch = null;
             applyZoomWindowTouchMode();
-            if (attachmentChanged) {
-                logClaim("drag-unavailable-overlay-fallback actual stock target cannot be safely "
-                        + "arbitrated from decor overlay; stock gestures pass through");
-            }
         }
 
         /** Rule (3): inspect stock siblings only when the window is in the proven player layer. */
@@ -2810,7 +2362,7 @@ public final class MagnifierRecon {
          * anchor is the fullscreen button view (VERIFIED), so this code does not assume a
          * controls_layout ConstraintLayout anywhere; whether the branch is an ancestor of the whole
          * stock controls container rather than only of the fullscreen sub-branch is UNVERIFIED and is
-         * what the TEST-ONLY z-order identity line reports at runtime. If no such FrameLayout exists,
+         * If no such FrameLayout exists,
          * overlay fallback preserves stock gestures and disables normal-mode drag because the actual
          * stock target cannot be safely arbitrated from decor.
          */
@@ -2873,14 +2425,10 @@ public final class MagnifierRecon {
             final Rect bufferFrame = surface.getHolder().getSurfaceFrame();
             final int bufferWidth = Math.max(1, bufferFrame.width());
             final int bufferHeight = Math.max(1, bufferFrame.height());
-            lastBufferWidth = bufferWidth;
-            lastBufferHeight = bufferHeight;
             final VideoSize videoSize = readVideoSize(surface);
-            lastVideoWidth = videoSize == null ? 0 : videoSize.width;
-            lastVideoHeight = videoSize == null ? 0 : videoSize.height;
 
             // YouTube's SurfaceView normally measures to the displayed video aspect. Keep the
-            // complete SurfaceView as the 2a video rect and log any renderer/aspect disagreement.
+            // complete SurfaceView as the video rect.
             videoRectOnSurface.set(0f, 0f, surface.getWidth(), surface.getHeight());
             final double viewAspect = surface.getWidth() / (double) surface.getHeight();
             final double videoAspect = videoSize == null ? viewAspect
@@ -2972,10 +2520,8 @@ public final class MagnifierRecon {
             zoomY = clamp(zoomY, safeZoomBounds.top,
                     Math.max(safeZoomBounds.top, safeZoomBounds.bottom - zoomHeight));
             // Z-ORDER: re-assert the draw order before this pass positions the window (the re-add
-            // resets its layout params, which the placement below then restores), and report the
-            // resulting identity through the TEST-ONLY gate.
+            // resets its layout params, which the placement below then restores).
             refreshZoomWindowIndex();
-            logZoomLayerIdentity();
             if (zoomInPlayerLayer) {
                 int[] zoomLayerAt = new int[2];
                 normalZoomLayer.getLocationOnScreen(zoomLayerAt);
@@ -3025,18 +2571,12 @@ public final class MagnifierRecon {
             ensureBitmapPool(bitmapSize[0], bitmapSize[1]);
             if (!geometry.equals(lastGeometry)) {
                 lastGeometry = geometry;
-                Log.i(TAG, "2a geometry " + geometry);
                 if (!inFlight && playerState != VideoState.ENDED && playerState != VideoState.NEW) {
                     requestCopy("geometry-change");
                 }
                 if (captureMode == CaptureMode.PLAYING) scheduleVsync();
             }
 
-            final String position = zoomX + "," + zoomY + "," + zoomWidth + "x" + zoomHeight;
-            if (!position.equals(lastPosition)) {
-                lastPosition = position;
-                Log.i(TAG, "2a zoom window on screen=" + position);
-            }
         }
 
         private void place(View view, int left, int top, int width, int height) {
@@ -3150,8 +2690,6 @@ public final class MagnifierRecon {
             } else if (state == VideoState.ENDED || state == VideoState.NEW
                     || state == VideoState.UNRECOVERABLE_ERROR) {
                 handler.removeCallbacks(pausedPoll);
-                logPerf("capture-stopped reason=video-" + state.name().toLowerCase()
-                        + " editMode=" + editMode);
             } else {
                 handler.removeCallbacks(pausedPoll);
                 requestCopy("state-to-" + state.name().toLowerCase());
@@ -3159,13 +2697,7 @@ public final class MagnifierRecon {
         }
 
         private void transitionTo(CaptureMode next, String reason) {
-            final boolean changed = captureMode != next;
             captureMode = next;
-            modeReason = reason;
-            if (changed || "initial-video-state".equals(reason)) {
-                logPerf("mode=" + next + " reason=" + reason
-                        + " videoState=" + stateName(VideoState.getCurrent()));
-            }
             if (next == CaptureMode.PLAYING) {
                 handler.removeCallbacks(pausedPoll);
                 scheduleVsync();
@@ -3177,8 +2709,6 @@ public final class MagnifierRecon {
 
         private void warnIfSlowWhilePlaying(String source) {
             if (captureMode == CaptureMode.IDLE && VideoState.getCurrent() == VideoState.PLAYING) {
-                if (isDebugLoggingEnabled()) Log.w(PERF_TAG,
-                        "slow-mode-while-playing source=" + source + " modeReason=" + modeReason);
                 onVideoStateChanged(VideoState.PLAYING, "slow-mode-state-guard:" + source);
             }
         }
@@ -3217,7 +2747,6 @@ public final class MagnifierRecon {
                 return;
             }
             if (inFlight) {
-                secondBusyVsyncs++;
                 return; // completion re-arms at the next display vsync
             }
             if (!requestCopy("vsync")) scheduleVsync();
@@ -3257,17 +2786,10 @@ public final class MagnifierRecon {
             final int requestedIndex = displayedBuffer < 0 ? nextBuffer : 1 - displayedBuffer;
             final Bitmap requestedBitmap = bitmaps[requestedIndex];
             final int requestedGeneration = generation;
-            final long requestStart = SystemClock.elapsedRealtime();
-            lastRequestReason = reason;
             inFlight = true;
             try {
                 PixelCopy.request(surface, crop, requestedBitmap, result -> {
                     inFlight = false;
-                    final long now = SystemClock.elapsedRealtime();
-                    lastCopyMs = now - requestStart;
-                    secondCopies++;
-                    secondLatencyTotalMs += lastCopyMs;
-                    secondLatencyMaxMs = Math.max(secondLatencyMaxMs, lastCopyMs);
                     if (stopped) {
                         releaseBitmapPool();
                         return;
@@ -3284,14 +2806,12 @@ public final class MagnifierRecon {
                         final boolean unique = signature != lastFrameSignature;
                         if (unique) {
                             lastFrameSignature = signature;
-                            secondUniqueFrames++;
                             displayedBuffer = requestedIndex;
                             nextBuffer = 1 - requestedIndex;
                             zoomImage.setImageBitmap(requestedBitmap);
                             zoomImage.invalidate();
                         } else {
                             // Hashes suppress redundant UI updates only. They never stop copying.
-                            secondDuplicateFrames++;
                         }
 
                         if ("paused-seek-poll".equals(reason) && unique
@@ -3314,24 +2834,14 @@ public final class MagnifierRecon {
                         zoomImage.setImageBitmap(null);
                         zoomImage.setVisibility(View.GONE);
                         showError("PixelCopy unavailable (" + result + ")");
-                        if (now - lastErrorLogMs > 1000L) {
-                            lastErrorLogMs = now;
-                            Log.w(TAG, "PixelCopy result=" + result + " crop=" + crop
-                                    + " frame=" + frame);
-                        }
                     }
                     rearmAfterCopy();
                 }, handler);
             } catch (RuntimeException exception) {
                 inFlight = false;
-                secondCopies++;
-                lastCopyMs = SystemClock.elapsedRealtime() - requestStart;
-                secondLatencyTotalMs += lastCopyMs;
-                secondLatencyMaxMs = Math.max(secondLatencyMaxMs, lastCopyMs);
                 zoomImage.setImageBitmap(null);
                 zoomImage.setVisibility(View.GONE);
                 showError("PixelCopy unavailable");
-                Log.w(TAG, "PixelCopy request failed: " + exception.getClass().getSimpleName());
                 rearmAfterCopy();
             }
             return true;
@@ -3355,59 +2865,6 @@ public final class MagnifierRecon {
                 }
             }
             return hash;
-        }
-
-        private void reportMetrics() {
-            reconcileVideoState("metrics");
-            final long now = SystemClock.elapsedRealtime();
-            final long elapsed = Math.max(1L, now - secondStartMs);
-            final Rect crop = lastCrop;
-            final int windowWidth = zoomWindow.getWidth();
-            final int windowHeight = zoomWindow.getHeight();
-            final int imageWidth = zoomImage.getWidth();
-            final int imageHeight = zoomImage.getHeight();
-            final double upscaleX = imageWidth / (double) Math.max(1, crop.width());
-            final double upscaleY = imageHeight / (double) Math.max(1, crop.height());
-            final double effectiveUpscale = Math.min(upscaleX, upscaleY);
-            final String sourceLimited = effectiveUpscale > 1d ? "true" : "false";
-            final double averageLatency = secondCopies == 0 ? 0d
-                    : secondLatencyTotalMs / (double) secondCopies;
-            final Rect frame = surface.getHolder().getSurfaceFrame();
-
-            if (isDebugLoggingEnabled()) Log.i(PERF_TAG, "second spanMs=" + elapsed
-                    + " mode=" + (!enabled ? "OFF" : captureMode)
-                    + " captureVisible=" + isCaptureTargetVisible() + " editMode=" + editMode
-                    + " reason=" + modeReason
-                    + " videoState=" + stateName(VideoState.getCurrent())
-                    + " copies=" + String.format(java.util.Locale.ROOT, "%.1f",
-                    secondCopies * 1000d / elapsed)
-                    + " uniqueFrames=" + String.format(java.util.Locale.ROOT, "%.1f",
-                    secondUniqueFrames * 1000d / elapsed)
-                    + " duplicates=" + String.format(java.util.Locale.ROOT, "%.1f",
-                    secondDuplicateFrames * 1000d / elapsed)
-                    + " busyVsyncs=" + secondBusyVsyncs
-                    + " latencyAvgMs=" + String.format(java.util.Locale.ROOT, "%.2f", averageLatency)
-                    + " latencyMaxMs=" + secondLatencyMaxMs + " latencyLastMs=" + lastCopyMs
-                    + " decoded=" + lastVideoWidth + "x" + lastVideoHeight
-                    + " surfaceFrame=" + frame.width() + "x" + frame.height()
-                    + " nativeCrop=" + crop.width() + "x" + crop.height()
-                    + " bitmap=" + allocatedBitmapWidth + "x" + allocatedBitmapHeight
-                    + " zoomWindowPx=" + windowWidth + "x" + windowHeight
-                    + " imagePx=" + imageWidth + "x" + imageHeight
-                    + " effectiveUpscale=" + String.format(java.util.Locale.ROOT, "%.3f",
-                    effectiveUpscale) + " sourceLimited=" + sourceLimited);
-
-            secondStartMs = now;
-            secondCopies = 0;
-            secondUniqueFrames = 0;
-            secondDuplicateFrames = 0;
-            secondBusyVsyncs = 0;
-            secondLatencyTotalMs = 0L;
-            secondLatencyMaxMs = 0L;
-        }
-
-        private String stateName(VideoState state) {
-            return state == null ? "unknown" : state.name();
         }
 
         private void rememberUiState() {
@@ -3443,12 +2900,7 @@ public final class MagnifierRecon {
         private void showError(String message) {
             if (stopped) return;
             // Never replace the magnifier with a standalone error panel. Keep the last
-            // successful frame and report transient/protected-content failures in logcat.
-            long now = SystemClock.elapsedRealtime();
-            if (now - lastErrorLogMs >= 5000L) {
-                lastErrorLogMs = now;
-                Log.w(TAG, "PixelCopy unavailable: " + message);
-            }
+            // successful frame when a transient/protected-content capture fails.
             stateLabel.setVisibility(View.GONE);
         }
 
@@ -3482,7 +2934,7 @@ public final class MagnifierRecon {
             surface.getHolder().removeCallback(surfaceCallback);
             cancelVsync();
             handler.removeCallbacks(pausedPoll);
-            handler.removeCallbacks(metricsReporter);
+            handler.removeCallbacks(stateGuard);
             handler.removeCallbacks(visibilityRetry);
             handler.removeCallbacks(controlsHideEnforcer);
             restorePlayerControls();
@@ -3792,33 +3244,6 @@ public final class MagnifierRecon {
             this.width = width;
             this.height = height;
         }
-    }
-
-    private static String surfaceSecureState(SurfaceView view) {
-        try {
-            final Field flagsField = SurfaceView.class.getDeclaredField("mSurfaceFlags");
-            flagsField.setAccessible(true);
-            final int flags = flagsField.getInt(view);
-            final Class<?> surfaceControl = Class.forName("android.view.SurfaceControl");
-            final Field secureField = surfaceControl.getDeclaredField("SECURE");
-            secureField.setAccessible(true);
-            final int secureFlag = secureField.getInt(null);
-            return Boolean.toString((flags & secureFlag) != 0);
-        } catch (ReflectiveOperationException | RuntimeException exception) {
-            return "unavailable:" + exception.getClass().getSimpleName();
-        }
-    }
-
-    private static String parentChain(View view) {
-        final StringBuilder chain = new StringBuilder();
-        View current = view;
-        while (current != null) {
-            if (chain.length() > 0) chain.append(" <- ");
-            chain.append(current.getClass().getName());
-            final Object parent = current.getParent();
-            current = parent instanceof View ? (View) parent : null;
-        }
-        return chain.toString();
     }
 
 }

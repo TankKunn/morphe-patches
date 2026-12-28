@@ -6,6 +6,10 @@ import subprocess
 import sys
 from pathlib import Path
 
+sys.dont_write_bytecode = True
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import fork_features as ff
+
 TEXT_SUFFIXES = {".yml", ".yaml", ".py", ".md", ".kts", ".kt", ".java", ".xml", ".sh", ".bat"}
 MARKERS = (b"+<<<<<<< ", b"+=======", b"+>>>>>>> ")
 SCHEDULE_TRIGGER = re.compile(r"(?m)^[ \t]+schedule[ \t]*:")
@@ -57,7 +61,16 @@ def validate_fork_policies() -> int:
                 file=sys.stderr,
             )
             return 1
+    # Both fork features must be present exactly once per anchored injection.
+    # apply_magnifier_overlay.py rewrites these files after every upstream sync;
+    # a missing or duplicated marker means the overlay lost or doubled a feature.
+    errors = ff.check_feature_invariants(Path("."))
+    if errors:
+        for error in errors:
+            print(error, file=sys.stderr)
+        return 1
     return 0
+
 
 def main() -> int:
     parser = argparse.ArgumentParser()

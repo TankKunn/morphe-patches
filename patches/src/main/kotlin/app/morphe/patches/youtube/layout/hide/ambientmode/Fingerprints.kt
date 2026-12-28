@@ -165,6 +165,64 @@ internal object CinematicContainerRendererWithStateFingerprint : Fingerprint(
 )
 
 /**
+ * Holds the FrameLayout, the two CinematicImageViews and the scrim view of YouTube's Ambient
+ * mode. Matched by the null-check messages of its constructor, not by its obfuscated name.
+ */
+internal object CinematicAmbientViewStateFingerprint : Fingerprint(
+    name = "<init>",
+    returnType = "V",
+    parameters = listOf(
+        "Landroid/widget/FrameLayout;",
+        "Lcom/google/android/apps/youtube/app/common/ui/cinematics/CinematicImageView;",
+        "Lcom/google/android/apps/youtube/app/common/ui/cinematics/CinematicImageView;",
+        "Landroid/view/View;"
+    ),
+    filters = listOf(
+        string("Null parentContainer"),
+        string("Null scrimView"),
+        string("Null backgroundView"),
+    )
+)
+
+/**
+ * Stops YouTube's Ambient mode renderer: disposes the subscriptions and clears the two
+ * CinematicImageViews. Matched by structure: a no-argument void method that disposes a
+ * subscription stream, then clears and nulls the view state field.
+ */
+internal object AmbientRendererStopFingerprint : Fingerprint(
+    returnType = "V",
+    parameters = listOf(),
+    filters = listOf(
+        methodCall(parameters = listOf(), returnType = "V"),
+        fieldAccess(
+            opcode = Opcode.IGET_OBJECT,
+            type = { CinematicAmbientViewStateFingerprint.originalClassDef.type }
+        ),
+        methodCall(
+            parameters = { listOf(CinematicAmbientViewStateFingerprint.originalClassDef.type) },
+            returnType = "V"
+        ),
+        fieldAccess(
+            opcode = Opcode.IPUT_OBJECT,
+            type = { CinematicAmbientViewStateFingerprint.originalClassDef.type }
+        ),
+    )
+)
+
+/**
+ * Starts YouTube's Ambient mode renderer subscriptions: the other no-argument void method of
+ * [AmbientRendererStopFingerprint]'s class, which builds and registers the subscription stream.
+ */
+internal object AmbientRendererStartFingerprint : Fingerprint(
+    classFingerprint = AmbientRendererStopFingerprint,
+    returnType = "V",
+    parameters = listOf(),
+    custom = { method, _ ->
+        (method.implementation?.instructions?.count() ?: 0) > 100
+    }
+)
+
+/**
  * Loading state enum of [CinematicContainerRendererWithStateFingerprint].
  * Other enums have the same constant names, so the type is required.
  */

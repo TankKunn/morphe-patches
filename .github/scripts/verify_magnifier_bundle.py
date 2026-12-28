@@ -5,6 +5,7 @@ import hashlib
 import io
 import json
 import re
+import sys
 import tempfile
 import urllib.request
 import zipfile
@@ -12,10 +13,30 @@ import xml.etree.ElementTree as ET
 from datetime import datetime
 from pathlib import Path
 
+sys.dont_write_bytecode = True
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import fork_features as ff
+
 PATCH_CLASS = "app/morphe/patches/youtube/layout/player/buttons/MagnifierReconPatchKt.class"
-PATCH_NAME = "Video magnifier"
-SETTING_KEY = "morphe_magnifier_enabled"
-EXPECTED_STRINGS = ("morphe_magnifier_enabled_title", "morphe_magnifier_enabled_summary")
+PATCH_NAME = ff.MAGNIFIER_PATCH_NAME
+SETTING_KEY = ff.MAGNIFIER_SETTING_KEY
+EXPECTED_STRINGS = ff.MAGNIFIER_STRINGS
+# Fork-only fullscreen Ambient mode handover: the setting, its strings, the patch
+# preference, the gate and the policy must all be in the bundle, or it was lost.
+AMBIENT_PATCH_NAME = ff.AMBIENT_PATCH_NAME
+AMBIENT_PATCH_CLASS = "app/morphe/patches/youtube/layout/hide/ambientmode/AmbientModePatchKt.class"
+AMBIENT_SETTING_KEY = ff.AMBIENT_SETTING_KEY
+AMBIENT_STRINGS = ff.AMBIENT_SETTING_STRINGS
+AMBIENT_EXTENSION_CLASS = ff.AMBIENT_EXTENSION_CLASS.encode()
+AMBIENT_POLICY_CLASS = ff.AMBIENT_POLICY_CLASS.encode()
+AMBIENT_PACKAGE = "app/morphe/patches/youtube/layout/hide/ambientmode/"
+AMBIENT_FINGERPRINT_CLASSES = tuple(
+    f"{AMBIENT_PACKAGE}{name}.class" for name in ff.AMBIENT_FINGERPRINT_NAMES
+)
+AMBIENT_DIAGNOSTIC_CLASSES = tuple(
+    f"{AMBIENT_PACKAGE}{name}.class" for name in ff.AMBIENT_DIAGNOSTIC_FINGERPRINT_NAMES
+)
+AMBIENT_PATCH_TOKENS = tuple(token.encode() for token in ff.AMBIENT_PATCH_TOKENS)
 # The manifest's release date as bundle builds write it and clients parse it:
 # ISO-8601 without an offset, since java.time.LocalDateTime.parse rejects both an
 # offset and a trailing Z on the value clients read from here.
@@ -45,19 +66,56 @@ def _parses(value: str, form: str) -> bool:
 
 
 def check_source(root: Path) -> None:
-    patch_source = root / "patches/src/main/kotlin/app/morphe/patches/youtube/layout/player/buttons/MagnifierReconPatch.kt"
-    settings_source = root / "extensions/youtube/src/main/java/app/morphe/extension/youtube/settings/Settings.java"
-    string_source = root / "patches/src/main/resources/addresources/values/youtube/strings.xml"
-    for path in (patch_source, settings_source, string_source):
+    patch_source = root / ff.MAGNIFIER_PATCH
+    settings_source = root / ff.SETTINGS
+    string_source = root / ff.STRINGS
+    ambient_patch_source = root / ff.AMBIENT_PATCH_KT
+    ambient_gate_source = root / ff.AMBIENT_GATE
+    ambient_policy_source = root / ff.AMBIENT_POLICY
+    ambient_fingerprints_source = root / ff.AMBIENT_FINGERPRINTS
+    for path in (
+        patch_source,
+        settings_source,
+        string_source,
+        ambient_patch_source,
+        ambient_gate_source,
+        ambient_policy_source,
+        ambient_fingerprints_source,
+    ):
         if not path.is_file():
             fail(f"missing source file {path.as_posix()}")
+    # The same per-file invariant table the sync tree validator enforces: both
+    # features must be present exactly once per anchored injection.
+    errors = ff.check_feature_invariants(root)
+    if errors:
+        fail("; ".join(errors))
     if patch_source.read_text(encoding="utf-8").count(SETTING_KEY) != 1:
         fail("source patch must declare the one master toggle exactly once")
     if settings_source.read_text(encoding="utf-8").count(f'"{SETTING_KEY}"') != 1:
         fail("Settings.java must declare the one master toggle exactly once")
+    if settings_source.read_text(encoding="utf-8").count(f'"{AMBIENT_SETTING_KEY}"') != 1:
+        fail("Settings.java must declare the fullscreen Ambient mode setting exactly once")
+    if ambient_patch_source.read_text(encoding="utf-8").count(AMBIENT_SETTING_KEY) != 1:
+        fail("source patch must declare the fullscreen Ambient mode preference exactly once")
+    ambient_gate_text = ambient_gate_source.read_text(encoding="utf-8")
+    if "static boolean replacesAmbientMode(" not in ambient_gate_text:
+        fail("FullscreenAmbientGate.java must gate YouTube's own Ambient mode")
+    if "AmbientFullscreenPolicy." not in ambient_gate_text:
+        fail("FullscreenAmbientGate.java must defer its decisions to AmbientFullscreenPolicy")
+    ambient_patch_text = ambient_patch_source.read_text(encoding="utf-8")
+    for token in AMBIENT_PATCH_TOKENS:
+        if token.decode() not in ambient_patch_text:
+            fail(f"source patch must inject {token.decode()}")
+    ambient_fingerprints_text = ambient_fingerprints_source.read_text(encoding="utf-8")
+    for name in ff.AMBIENT_FINGERPRINT_NAMES:
+        if ambient_fingerprints_text.count(f"internal object {name} : Fingerprint(") != 1:
+            fail(f"source fingerprints must declare {name} exactly once")
+    for name in ff.AMBIENT_DIAGNOSTIC_FINGERPRINT_NAMES:
+        if name in ambient_fingerprints_text:
+            fail(f"source fingerprints must not carry diagnostic {name}")
     strings = ET.parse(string_source).getroot()
     declared = [e.attrib.get("name") for e in strings if e.tag == "string"]
-    for name in EXPECTED_STRINGS:
+    for name in EXPECTED_STRINGS + AMBIENT_STRINGS:
         if declared.count(name) != 1:
             fail(f"YouTube strings must declare {name} once")
 
@@ -181,23 +239,49 @@ def main() -> None:
             fail(f"expected one {PATCH_NAME!r} entry in patches-list.json, found {len(matches)}")
         if not any(pkg.get("packageName") == "com.google.android.youtube" for pkg in (matches[0].get("compatiblePackages") or [])):
             fail("magnifier patch does not target normal YouTube")
+        ambient_matches = [p for p in patches if p.get("name") == AMBIENT_PATCH_NAME]
+        if len(ambient_matches) != 1:
+            fail(f"expected one {AMBIENT_PATCH_NAME!r} entry in patches-list.json, found {len(ambient_matches)}")
+        if not any(pkg.get("packageName") == "com.google.android.youtube" for pkg in (ambient_matches[0].get("compatiblePackages") or [])):
+            fail("Ambient mode patch does not target normal YouTube")
         youtube_count = sum(any(pkg.get("packageName") == "com.google.android.youtube" for pkg in (p.get("compatiblePackages") or [])) for p in patches)
         print(f"Generated list: {len(patches)} total patches; {youtube_count} for normal YouTube.")
 
     try:
         with zipfile.ZipFile(bundle_path) as bundle:
             names = set(bundle.namelist())
-            for required in ("classes.dex", "extensions/youtube.mpe", PATCH_CLASS, "addresources/values/youtube/strings.xml"):
+            for required in (
+                "META-INF/morphe/patch-classes",
+                "extensions/youtube.mpe",
+                PATCH_CLASS,
+                AMBIENT_PATCH_CLASS,
+                "addresources/values/youtube/strings.xml",
+            ):
                 if required not in names:
                     fail(f"MPP is missing {required}")
+            # Stable bundles also ship a compiled classes.dex. Upstream dev bundles
+            # package the patch classes directly beside META-INF/morphe/patch-classes
+            # instead; the required class entries above verify that layout too.
             class_data = bundle.read(PATCH_CLASS)
             if class_data.count(SETTING_KEY.encode()) != 1:
                 fail("compiled magnifier patch must contain the one master toggle key exactly once")
             if PATCH_NAME.encode() not in class_data:
                 fail("compiled magnifier patch name is missing")
+            ambient_class_data = bundle.read(AMBIENT_PATCH_CLASS)
+            if ambient_class_data.count(AMBIENT_SETTING_KEY.encode()) != 1:
+                fail("compiled Ambient mode patch must contain the fullscreen Ambient mode setting exactly once")
+            for token in AMBIENT_PATCH_TOKENS:
+                if token not in ambient_class_data:
+                    fail(f"compiled Ambient mode patch is missing {token.decode()}")
+            for required in AMBIENT_FINGERPRINT_CLASSES:
+                if required not in names:
+                    fail(f"MPP is missing {required}")
+            for diagnostic in AMBIENT_DIAGNOSTIC_CLASSES:
+                if diagnostic in names:
+                    fail(f"MPP still contains diagnostic class {diagnostic}")
             strings_root = ET.fromstring(bundle.read("addresources/values/youtube/strings.xml"))
             bundled_strings = [e.attrib.get("name") for e in strings_root if e.tag == "string"]
-            for name in EXPECTED_STRINGS:
+            for name in EXPECTED_STRINGS + AMBIENT_STRINGS:
                 if bundled_strings.count(name) != 1:
                     fail(f"MPP must contain {name} exactly once")
             for name in names:
@@ -211,9 +295,16 @@ def main() -> None:
                 fail("YouTube extension .mpe is not a DEX file")
             if b"app/morphe/extension/youtube/videoplayer/MagnifierRecon" not in extension_dex:
                 fail("YouTube extension dex does not contain MagnifierRecon")
+            if AMBIENT_EXTENSION_CLASS not in extension_dex:
+                fail("YouTube extension dex does not contain FullscreenAmbientGate")
+            if AMBIENT_POLICY_CLASS not in extension_dex:
+                fail("YouTube extension dex does not contain AmbientFullscreenPolicy")
     except (OSError, zipfile.BadZipFile) as error:
         fail(f"cannot read MPP: {error}")
-    print("MPP contains the magnifier patch, the single settings toggle, valid XML, and the compiled YouTube extension.")
+    print(
+        "MPP contains the magnifier and fullscreen Ambient mode patches, the single settings toggle, "
+        "the Ambient gate and policy, valid XML, and the compiled YouTube extension."
+    )
 
 
 if __name__ == "__main__":

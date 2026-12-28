@@ -236,7 +236,7 @@ public final class AmbientLightController {
     private static WeakReference<View> rootRef = new WeakReference<>(null);
 
     private static boolean observerRegistered;
-    private static boolean active;
+    private static volatile boolean active;
     private static boolean tickScheduled;
     private static boolean unveilScheduled;
     /** The timer on the main thread starts captures, and so does the thread of the player for a scene cut. */
@@ -671,7 +671,7 @@ public final class AmbientLightController {
      * @return If YouTube's own ambient mode is replaced by this light.
      */
     public static boolean replacesAmbientMode() {
-        return ENABLED;
+        return FullscreenAmbientGate.replacesAmbientMode(ENABLED);
     }
 
     private static void onStateChanged() {
@@ -685,7 +685,7 @@ public final class AmbientLightController {
             AmbientPlacement placement = Settings.ENHANCED_AMBIENT_MODE_PLACEMENT.get();
             final boolean allowedHere = AmbientLightPolicy.allowsPlacement(placement, type, active);
             // The toggle of the player flyout menu and battery saver turn the light off like Ambient mode.
-            final boolean on = allowedHere && AmbientModePatch.isAmbientModeAllowed();
+            final boolean on = FullscreenAmbientGate.allowsEnhancedAmbient(ENABLED, allowedHere, type);
             // The page content can be built before the light shows, and must be see-through already.
             // On its way to the miniplayer, the page fades out, and the light with it. On its way
             // back they fade in.
@@ -1504,7 +1504,7 @@ public final class AmbientLightController {
     public static void onCodecInput(MediaCodec codec, int index, int offset, int size, long presentationTimeUs,
                                     int flags) {
         try {
-            if (BATTERY_SAVING == BatterySaving.OFF || size <= 0
+            if (!active || BATTERY_SAVING == BatterySaving.OFF || size <= 0
                     || (flags & MediaCodec.BUFFER_FLAG_CODEC_CONFIG) != 0) {
                 return;
             }
@@ -1567,7 +1567,7 @@ public final class AmbientLightController {
      */
     public static void onVideoFrameReleased(MediaCodec codec, int index, long releaseTime) {
         try {
-            if (BATTERY_SAVING == BatterySaving.OFF) return;
+            if (!active || BATTERY_SAVING == BatterySaving.OFF) return;
             final boolean cut;
             final int size;
             synchronized (codedLock) {
@@ -1589,7 +1589,7 @@ public final class AmbientLightController {
      */
     public static void onOutputBufferReleased(MediaCodec codec, int index, boolean render) {
         try {
-            if (BATTERY_SAVING == BatterySaving.OFF) return;
+            if (!active || BATTERY_SAVING == BatterySaving.OFF) return;
             synchronized (codedLock) {
                 CodecState state = videoCodecs.get(codec);
                 if (state != null) state.queue.dequeue();
@@ -1604,7 +1604,7 @@ public final class AmbientLightController {
      */
     public static void onCodecFlushed(MediaCodec codec) {
         try {
-            if (BATTERY_SAVING == BatterySaving.OFF) return;
+            if (!active || BATTERY_SAVING == BatterySaving.OFF) return;
             synchronized (codedLock) {
                 CodecState state = videoCodecs.get(codec);
                 if (state != null) state.queue.clear();
