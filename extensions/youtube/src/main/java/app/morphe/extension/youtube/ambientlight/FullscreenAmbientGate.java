@@ -37,9 +37,8 @@ public final class FullscreenAmbientGate {
 
     // FORK_OVERLAY_SETTINGS_BEGIN
     /**
-     * Maps this build's "Disable Ambient mode" settings onto the handoff policy. Stable builds
-     * have two switches; upstream dev has one setting with NEVER/FULLSCREEN/ALWAYS. The sync
-     * overlay rewrites the block between these markers to match the target tree's settings.
+     * Maps this build's "Disable Ambient mode" settings onto the handoff policy. Stable
+     * builds have two switches; upstream dev has one setting with NEVER/FULLSCREEN/ALWAYS.
      */
     static YoutubeAmbientDisable youtubeAmbientDisable() {
         if (Settings.DISABLE_AMBIENT_MODE.get()) {
