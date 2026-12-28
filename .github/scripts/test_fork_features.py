@@ -14,6 +14,7 @@ import fork_features as ff
 
 ROOT = Path(__file__).resolve().parents[2]
 SCRIPT = Path(__file__).resolve().parent / "fork_features.py"
+UPSTREAM_SYNC = ROOT / ".github/workflows/upstream_sync.yml"
 
 MAGNIFIER_PATCH = ROOT / (
     "patches/src/main/kotlin/app/morphe/patches/youtube/layout/player/buttons/MagnifierReconPatch.kt"
@@ -21,6 +22,27 @@ MAGNIFIER_PATCH = ROOT / (
 AMBIENT_PATCH = ROOT / (
     "patches/src/main/kotlin/app/morphe/patches/youtube/layout/hide/ambientmode/AmbientModePatch.kt"
 )
+
+
+def workflow_ref_checkout_paths():
+    """Paths upstream_sync.yml copies out of the workflow's own ref into dev."""
+    command = 'git checkout "$GITHUB_SHA" --'
+    paths: list[str] = []
+    collecting = False
+    for raw in UPSTREAM_SYNC.read_text(encoding="utf-8").splitlines():
+        line = raw.strip()
+        if not collecting:
+            if not line.startswith(command):
+                continue
+            collecting = True
+            line = line[len(command) :].strip()
+        continued = line.endswith("\\")
+        token = line[:-1].strip() if continued else line
+        if token:
+            paths.append(token)
+        if not continued:
+            break
+    return paths
 
 # Symbols a fork patch would name if it started to depend on the other feature's patch,
 # or on the other feature's user-facing name. Either one would stop the patch from being
@@ -33,16 +55,27 @@ class FeatureSourceTest(unittest.TestCase):
     def test_tree_carries_both_features(self):
         self.assertEqual(ff.check_feature_invariants(ROOT), [])
 
-    def test_automation_is_part_of_the_hashed_source(self):
-        listed = set(ff.TRACKED_FILES)
-        for path in (
-            ".github/scripts/fork_features.py",
-            ".github/scripts/fork_version.py",
-            ".github/workflows/stable_sync.yml",
-            ".github/workflows/upstream_sync.yml",
-        ):
+    def test_hash_covers_only_what_the_bundle_builds(self):
+        """A release must only be published when its .mpp could differ.
+
+        The overlay scripts and the extension unit test change how a tree is
+        produced or checked, never the bytes the build packages, so they stay
+        out of the source hash; a CI-only commit must not mint a version.
+        """
+        built = (set(ff.FORK_ONLY_FILES) | set(ff.UPSTREAM_OWNED_FILES)) - set(
+            ff.UNBUILT_FEATURE_FILES
+        )
+        self.assertEqual(set(ff.PUBLISHED_FILES), built)
+        for path in ff.OVERLAY_FILES + ff.UNBUILT_FEATURE_FILES:
             with self.subTest(path=path):
-                self.assertIn(path, listed)
+                self.assertNotIn(path, ff.PUBLISHED_FILES)
+
+    def test_automation_still_travels_with_the_sync(self):
+        """Unhashed automation is still checked out, or dev cannot apply it."""
+        checked_out = set(workflow_ref_checkout_paths())
+        for path in ff.OVERLAY_FILES:
+            with self.subTest(path=path):
+                self.assertIn(path, checked_out)
 
     def test_list_files_command_prints_the_hashed_source(self):
         result = subprocess.run(
@@ -52,7 +85,8 @@ class FeatureSourceTest(unittest.TestCase):
             cwd=ROOT,
         )
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(result.stdout.split(), list(ff.TRACKED_FILES))
+        self.assertEqual(result.stdout.split(), list(ff.PUBLISHED_FILES))
+        self.assertNotIn(".github/", result.stdout)
 
 
 class SingleFeaturePatchTest(unittest.TestCase):
