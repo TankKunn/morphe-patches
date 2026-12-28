@@ -176,7 +176,7 @@ jobs:
           MORPHE_GPR_USER: ${{ secrets.MORPHE_GPR_USER || github.actor }}
           MORPHE_GPR_KEY: ${{ secrets.MORPHE_GPR_KEY || secrets.GITHUB_TOKEN }}
 
-      - name: Enforce fork manifest URL after release preparation
+      - name: Enforce fork manifest fields after release preparation
         if: (github.event_name == 'push' || inputs.publish_prerelease == true) && steps.semantic-release.outputs.new_release_published == 'true'
         env:
           GITHUB_TOKEN: ${{ steps.release-token.outputs.token || secrets.GITHUB_TOKEN }}
@@ -192,6 +192,10 @@ jobs:
           version = data["version"]
           data["download_url"] = f"https://github.com/{os.environ['REPOSITORY']}/releases/download/v{version}/patches-{version}.mpp"
           data["signature_download_url"] = ""
+          # Keep the published manifest describing both fork features even if the
+          # release description in .releaserc drifts; .releaserc writes the same
+          # sentence during preparation, so the commit below is a no-op normally.
+          data["description"] = "Personal development prerelease for this Morphe fork, including the YouTube video magnifier and fullscreen Ambient mode."
           path.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
           PY
           if ! git diff --quiet -- patches-bundle.json; then
