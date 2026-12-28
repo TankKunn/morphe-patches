@@ -41,7 +41,7 @@ GitHub Actions may need the repository secrets `MORPHE_GPR_USER` and `MORPHE_GPR
 ## Patch list
 
 <!-- PATCHES_START -->
-> **[v2.4.0-dev.7](https://github.com/TankKunn/morphe-patches/releases/tag/v2.4.0-dev.7)**&nbsp;&nbsp;•&nbsp;&nbsp;`dev`&nbsp;&nbsp;•&nbsp;&nbsp;343 patches total
+> **[v2.4.0-dev.8](https://github.com/TankKunn/morphe-patches/releases/tag/v2.4.0-dev.8)**&nbsp;&nbsp;•&nbsp;&nbsp;`dev`&nbsp;&nbsp;•&nbsp;&nbsp;343 patches total
 <details>
 <summary>📦 YouTube Music&nbsp;&nbsp;•&nbsp;&nbsp;81 patches</summary>
 <br>
