@@ -9,24 +9,29 @@ prereleases were published from one unchanged upstream version (2.4.0-dev.6,
 
 The dev channel now derives its version from upstream's dev version instead:
 
-    upstream X.Y.Z-dev.N  ->  fork X.Y.(Z+1)-dev.N
+    normal sync (upstream X.Y.Z-dev.N)  ->  fork X.Y.(Z+1)-dev.N
 
 The patch is bumped past upstream's own dev version so a fork prerelease always
-sorts above the upstream prerelease it was built from, and upstream's counter is
-carried over unchanged so the version says which upstream build it carries. A
-change that comes only from the fork (upstream's commit and version unchanged)
-continues the same line with the next counter, X.Y.(Z+1)-dev.(N+1).
+sorts above the upstream prerelease it was built from, and N is always
+upstream's N, so the version says which upstream build it carries. A change
+that comes only from the fork (upstream's commit and version unchanged) adds one
+to the fork's third number and keeps N: 2.9.0-dev.6 -> 2.9.1-dev.6 -> fork-only
+2.9.2-dev.6.
 
-A counter is never reused: a version that already has a release or a tag is
-skipped, and a version that would sort behind the last published prerelease is
-an error, so a run fails instead of publishing out of order.
+A raised third number is kept for later builds on the same X.Y line. When the
+derived version is not newer than the last published prerelease, or its tag
+already exists, the third number is raised again until it is newer and unused
+(for example 2.9.0-dev.7 -> 2.9.2-dev.7, then 2.9.1-dev.1 -> 2.9.3-dev.1). An
+unreadable upstream version, or an upstream version older than the last synced
+one, is an error: the sync publishes nothing and opens a failure issue.
 
 Why not append another component for fork-only releases (X.Y.Z-dev.N.M)? Morphe
 Manager compares versions with app.morphe.patcher.patch.compareVersions, which
-compares the numbers before the suffix and then only the *last* dot-separated
-number of the whole string. That makes 2.9.1-dev.4.1 sort *below* 2.9.1-dev.4,
-so the manager would treat a fork-only prerelease as older than the release it
-follows. One monotonic counter keeps the manager's ordering correct.
+compares the leading numbers (including the third) and then only the *last*
+dot-separated number of the whole string. That makes 2.9.1-dev.4.1 sort *below*
+2.9.1-dev.4, so the manager would treat a fork-only prerelease as older than the
+release it follows. Raising the third number keeps the manager's ordering
+correct.
 
 The stable channel rule is the same shape without a prerelease suffix: the next
 stable version is one patch above the highest of upstream's stable version and
@@ -62,6 +67,9 @@ class DevVersion:
         return (self.major, self.minor, self.patch, self.counter)
 
     def bumped_patch(self) -> "DevVersion":
+        return DevVersion(self.major, self.minor, self.patch + 1, self.counter)
+
+    def raised_third(self) -> "DevVersion":
         return DevVersion(self.major, self.minor, self.patch + 1, self.counter)
 
     def next_counter(self) -> "DevVersion":
@@ -125,35 +133,48 @@ def next_dev_version(
     published: tuple[str, ...] | list[str] = (),
     last_version: str | None = None,
     upstream_changed: bool = True,
+    last_upstream_version: str | None = None,
 ) -> str:
     """Return the dev version for the next prerelease.
 
     ``upstream_version`` is upstream's own dev version, ``published`` the dev
-    prereleases that already exist, and ``last_version`` the version recorded by
-    the previous sync (it can be ahead of ``published`` when a release failed
-    after its sync commit landed). ``upstream_changed`` says whether upstream's
-    dev commit or version moved since that sync.
+    prereleases or tags that already exist, and ``last_version`` the version
+    recorded by the previous sync (it can be ahead of ``published`` when a
+    release failed after its sync commit landed). ``upstream_changed`` says
+    whether upstream's dev commit or version moved since that sync.
+    ``last_upstream_version`` is the upstream version recorded by that sync; an
+    upstream version older than it is an error instead of a silent rollback.
+
+    A normal sync derives X.Y.(Z+1)-dev.N. A fork-only change derives
+    X.Y.(Z+2)-dev.N. In both cases the third number is raised until the result
+    is newer than every known prerelease and its version/tag is unused.
     """
-    base = parse_dev(upstream_version).bumped_patch()
+    upstream = parse_dev(upstream_version)
+    if last_upstream_version:
+        previous_upstream = parse_dev(last_upstream_version)
+        if upstream.key < previous_upstream.key:
+            raise VersionError(
+                f"upstream dev {upstream} is older than the last synced upstream dev "
+                f"{previous_upstream}; refusing to publish"
+            )
+
     published_set = {str(parse_dev(version)) for version in published if version}
     known = list(published_set)
     if last_version:
         known.append(str(parse_dev(last_version)))
     last = _highest_dev(known)
 
-    if upstream_changed or last is None:
-        candidate = base
-        if last is not None and candidate.key < last.key:
+    third = upstream.patch + (1 if upstream_changed else 2)
+    candidate = DevVersion(upstream.major, upstream.minor, third, upstream.counter)
+    while True:
+        if last is not None and (candidate.major, candidate.minor) < (last.major, last.minor):
             raise VersionError(
                 f"upstream dev {upstream_version} derives {candidate}, "
                 f"which sorts behind the last published dev prerelease {last}"
             )
-    else:
-        candidate = last.next_counter()
-
-    while str(candidate) in published_set or (last is not None and candidate.key <= last.key):
-        candidate = candidate.next_counter()
-    return str(candidate)
+        if str(candidate) not in published_set and (last is None or candidate.key > last.key):
+            return str(candidate)
+        candidate = candidate.raised_third()
 
 
 def next_stable_version(
@@ -192,6 +213,7 @@ def main(argv: list[str] | None = None) -> int:
     dev_parser.add_argument("--published", action="append", default=[])
     dev_parser.add_argument("--published-file", help="Newline-separated versions, or - for stdin")
     dev_parser.add_argument("--last-version", default="")
+    dev_parser.add_argument("--last-upstream-version", default="")
     dev_reason = dev_parser.add_mutually_exclusive_group(required=True)
     dev_reason.add_argument("--upstream-changed", dest="upstream_changed", action="store_true")
     dev_reason.add_argument("--fork-only", dest="upstream_changed", action="store_false")
@@ -222,6 +244,7 @@ def main(argv: list[str] | None = None) -> int:
                     published,
                     args.last_version or None,
                     args.upstream_changed,
+                    args.last_upstream_version or None,
                 )
             )
         elif args.command == "dev-base":

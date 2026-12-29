@@ -95,38 +95,79 @@ class NextDevVersionTest(unittest.TestCase):
             "2.9.1-dev.4",
         )
 
-    def test_fork_only_change_continues_the_counter(self):
+    def test_fork_only_change_raises_the_third_number_and_keeps_the_counter(self):
         self.assertEqual(
             fv.next_dev_version(
-                "2.9.0-dev.4",
-                published=["2.4.0-dev.8", "2.9.1-dev.4"],
-                last_version="2.9.1-dev.4",
+                "2.9.0-dev.6",
+                published=["2.4.0-dev.8", "2.9.1-dev.6"],
+                last_version="2.9.1-dev.6",
                 upstream_changed=False,
+                last_upstream_version="2.9.0-dev.6",
             ),
-            "2.9.1-dev.5",
+            "2.9.2-dev.6",
         )
         self.assertEqual(
             fv.next_dev_version(
-                "2.9.0-dev.4",
-                published=["2.9.1-dev.4", "2.9.1-dev.5"],
-                last_version="2.9.1-dev.5",
+                "2.9.0-dev.6",
+                published=["2.9.1-dev.6", "2.9.2-dev.6"],
+                last_version="2.9.2-dev.6",
                 upstream_changed=False,
+                last_upstream_version="2.9.0-dev.6",
             ),
-            "2.9.1-dev.6",
+            "2.9.3-dev.6",
         )
 
-    def test_upstream_move_past_a_fork_only_release_keeps_the_counter_moving(self):
-        # 2.9.1-dev.5 was published for a fork-only change; upstream's dev.5 then
-        # derives the same base, which must not be reused.
+    def test_upstream_move_past_a_fork_only_release_keeps_the_raised_third_number(self):
+        # 2.9.2-dev.6 was published for a fork-only change; upstream's dev.7
+        # derives 2.9.1-dev.7, which sorts behind it under Morphe Manager, so
+        # the raised third number is kept and only the counter moves.
         self.assertEqual(
             fv.next_dev_version(
-                "2.9.0-dev.5",
-                published=["2.9.1-dev.4", "2.9.1-dev.5"],
-                last_version="2.9.1-dev.5",
+                "2.9.0-dev.7",
+                published=["2.9.1-dev.4", "2.9.1-dev.6", "2.9.2-dev.6"],
+                last_version="2.9.2-dev.6",
                 upstream_changed=True,
+                last_upstream_version="2.9.0-dev.6",
             ),
-            "2.9.1-dev.6",
+            "2.9.2-dev.7",
         )
+
+    def test_upstream_move_to_a_new_minor_raises_the_third_number(self):
+        # Upstream's 2.9.1-dev.1 derives 2.9.2-dev.1, which is still behind the
+        # published 2.9.2-dev.7, so the third number is raised to 2.9.3-dev.1.
+        self.assertEqual(
+            fv.next_dev_version(
+                "2.9.1-dev.1",
+                published=["2.9.2-dev.6", "2.9.2-dev.7"],
+                last_version="2.9.2-dev.7",
+                upstream_changed=True,
+                last_upstream_version="2.9.0-dev.7",
+            ),
+            "2.9.3-dev.1",
+        )
+
+    def test_existing_tag_raises_the_third_number(self):
+        # A tag can exist without a release; the candidate must move past it.
+        self.assertEqual(
+            fv.next_dev_version(
+                "2.9.0-dev.6",
+                published=["2.9.1-dev.4", "2.9.1-dev.6", "2.9.2-dev.6"],
+                last_version="2.9.1-dev.6",
+                upstream_changed=True,
+                last_upstream_version="2.9.0-dev.4",
+            ),
+            "2.9.3-dev.6",
+        )
+
+    def test_upstream_older_than_last_synced_fails(self):
+        with self.assertRaises(fv.VersionError):
+            fv.next_dev_version(
+                "2.9.0-dev.5",
+                published=["2.9.1-dev.6"],
+                last_version="2.9.1-dev.6",
+                upstream_changed=True,
+                last_upstream_version="2.9.0-dev.6",
+            )
 
     def test_version_behind_the_last_published_one_fails(self):
         with self.assertRaises(fv.VersionError):
@@ -146,8 +187,9 @@ class NextDevVersionTest(unittest.TestCase):
                 published=["2.9.1-dev.4"],
                 last_version="2.9.1-dev.5",
                 upstream_changed=False,
+                last_upstream_version="2.9.0-dev.4",
             ),
-            "2.9.1-dev.6",
+            "2.9.2-dev.4",
         )
 
     def test_published_release_without_sync_state_is_skipped(self):
@@ -158,8 +200,38 @@ class NextDevVersionTest(unittest.TestCase):
                 last_version=None,
                 upstream_changed=True,
             ),
-            "2.9.1-dev.5",
+            "2.9.2-dev.4",
         )
+
+    def test_requested_sequence_is_monotonic_for_morphe_manager(self):
+        steps = [
+            ("2.9.0-dev.4", None, True, "2.9.1-dev.4"),
+            ("2.9.0-dev.6", "2.9.0-dev.4", True, "2.9.1-dev.6"),
+            ("2.9.0-dev.6", "2.9.0-dev.6", False, "2.9.2-dev.6"),
+            ("2.9.0-dev.7", "2.9.0-dev.6", True, "2.9.2-dev.7"),
+            ("2.9.1-dev.1", "2.9.0-dev.7", True, "2.9.3-dev.1"),
+            ("3.0.0-dev.2", "2.9.1-dev.1", True, "3.0.1-dev.2"),
+            ("3.2.0-dev.1", "3.0.0-dev.2", True, "3.2.1-dev.1"),
+        ]
+        published: list[str] = []
+        last_version = None
+        previous = None
+        for upstream, last_upstream, upstream_changed, expected in steps:
+            with self.subTest(upstream=upstream, fork_only=not upstream_changed):
+                version = fv.next_dev_version(
+                    upstream,
+                    published=published,
+                    last_version=last_version,
+                    upstream_changed=upstream_changed,
+                    last_upstream_version=last_upstream,
+                )
+                self.assertEqual(version, expected)
+                if previous is not None:
+                    self.assertLess(manager_compare(previous, version), 0)
+                    self.assertLess(fv.compare_dev(previous, version), 0)
+                published.append(version)
+                last_version = version
+                previous = version
 
     def test_cli_reads_published_versions_from_stdin(self):
         result = subprocess.run(
@@ -168,19 +240,21 @@ class NextDevVersionTest(unittest.TestCase):
                 str(SCRIPT),
                 "dev",
                 "--upstream-version",
-                "2.9.0-dev.4",
+                "2.9.0-dev.6",
                 "--published-file",
                 "-",
                 "--last-version",
-                "2.9.1-dev.4",
+                "2.9.1-dev.6",
+                "--last-upstream-version",
+                "2.9.0-dev.6",
                 "--fork-only",
             ],
-            input="v2.4.0-dev.8\nv2.9.1-dev.4\n",
+            input="v2.4.0-dev.8\nv2.9.1-dev.4\nv2.9.1-dev.6\n",
             capture_output=True,
             text=True,
         )
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(result.stdout.strip(), "2.9.1-dev.5")
+        self.assertEqual(result.stdout.strip(), "2.9.2-dev.6")
 
     def test_cli_fails_without_publishing_a_regression(self):
         result = subprocess.run(
@@ -200,18 +274,49 @@ class NextDevVersionTest(unittest.TestCase):
         self.assertEqual(result.returncode, 1)
         self.assertIn("sorts behind the last published", result.stderr)
 
+    def test_cli_fails_when_upstream_is_older_than_last_synced(self):
+        result = subprocess.run(
+            [
+                sys.executable,
+                str(SCRIPT),
+                "dev",
+                "--upstream-version",
+                "2.9.0-dev.5",
+                "--published",
+                "2.9.1-dev.6",
+                "--last-version",
+                "2.9.1-dev.6",
+                "--last-upstream-version",
+                "2.9.0-dev.6",
+                "--upstream-changed",
+            ],
+            capture_output=True,
+            text=True,
+        )
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("older than the last synced upstream dev", result.stderr)
+
 
 class DevOrderingTest(unittest.TestCase):
     def test_fork_versions_sort_monotonically_for_morphe_manager(self):
-        chain = ["2.4.0-dev.8", "2.9.1-dev.4", "2.9.1-dev.5", "2.9.1-dev.6", "2.9.1-dev.10"]
+        chain = [
+            "2.4.0-dev.8",
+            "2.9.1-dev.4",
+            "2.9.1-dev.6",
+            "2.9.2-dev.6",
+            "2.9.2-dev.7",
+            "2.9.3-dev.1",
+            "3.0.1-dev.2",
+            "3.2.1-dev.1",
+        ]
         for older, newer in zip(chain, chain[1:]):
             with self.subTest(older=older, newer=newer):
                 self.assertLess(manager_compare(older, newer), 0)
                 self.assertLess(fv.compare_dev(older, newer), 0)
 
     def test_manager_ordering_rejects_a_second_dot_component(self):
-        # The reason fork-only releases continue the counter instead of adding a
-        # component: the manager reads only the last number, so 2.9.1-dev.4.1
+        # The reason fork-only releases raise the third number instead of adding
+        # a component: the manager reads only the last number, so 2.9.1-dev.4.1
         # sorts *below* 2.9.1-dev.4 and would be treated as older than it.
         self.assertLess(manager_compare("2.9.1-dev.4.1", "2.9.1-dev.4"), 0)
         self.assertGreater(manager_compare("2.9.1-dev.4", "2.9.1-dev.4.1"), 0)
