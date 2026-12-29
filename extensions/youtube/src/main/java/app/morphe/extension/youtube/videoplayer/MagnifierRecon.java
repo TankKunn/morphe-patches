@@ -56,6 +56,7 @@ import app.morphe.extension.shared.settings.Setting;
 import app.morphe.extension.youtube.shared.PlayerControlsVisibility;
 import app.morphe.extension.youtube.shared.PlayerType;
 import app.morphe.extension.youtube.shared.VideoState;
+import app.morphe.extension.youtube.shared.VideoSurfaces;
 import app.morphe.extension.youtube.settings.Settings;
 
 /** Maps a video-relative crop to SurfaceView buffer pixels for the video magnifier. */
@@ -316,7 +317,10 @@ public final class MagnifierRecon {
     }
 
     private static void inspectTree(View view, SurfaceView[] largestSurface, int[] largestArea) {
-        if (view instanceof SurfaceView) {
+        // Ambient light draws on a full-window SurfaceView, which can be larger than the video
+        // in portrait. Only a real video surface inside the player is a valid capture target.
+        if (view instanceof SurfaceView && VideoSurfaces.isVideoSurface(view)
+                && findPlayerView(view) != null) {
             final int area = view.getWidth() * view.getHeight();
             if (area > largestArea[0]) {
                 largestArea[0] = area;
@@ -360,7 +364,7 @@ public final class MagnifierRecon {
         return null;
     }
 
-    private static View findPlayerArea(View surface) {
+    private static View findPlayerView(View surface) {
         View current = surface;
         while (current != null) {
             Class<?> type = current.getClass();
@@ -371,6 +375,12 @@ public final class MagnifierRecon {
             final Object parent = current.getParent();
             current = parent instanceof View ? (View) parent : null;
         }
+        return null;
+    }
+
+    private static View findPlayerArea(View surface) {
+        final View playerView = findPlayerView(surface);
+        if (playerView != null) return playerView;
         return surface.getParent() instanceof View ? (View) surface.getParent() : surface;
     }
 
@@ -631,6 +641,7 @@ public final class MagnifierRecon {
         private final Rect claimWindowRect = new Rect();
         private Rect affordanceGeometryRect;
         private final Rect affordanceSafeRect = new Rect();
+        private final Rect affordanceZoomBounds = new Rect();
         private final Rect affordanceSafeDecorRect = new Rect();
         private final Rect affordanceVisibleRect = new Rect();
         private final int[] affordanceSafeDecorAt = new int[2];
@@ -1120,6 +1131,25 @@ public final class MagnifierRecon {
                     decorLocation[1] + decor.getHeight() - bottom);
             if (!safe.intersect(affordanceSafeDecorRect)) safe.setEmpty();
             return safe;
+        }
+
+        /**
+         * Bounds the zoom window may occupy. In fullscreen the player fills the display, so the
+         * zoom window may use the whole screen including the cutout and system-bar areas. The
+         * edit chrome, style panel and source crop keep using the safe player rect.
+         */
+        private Rect zoomWindowBounds(Rect playerScreen) {
+            final Rect bounds = affordanceZoomBounds;
+            if (PlayerType.getCurrent() == PlayerType.WATCH_WHILE_FULLSCREEN) {
+                final int[] decorLocation = affordanceSafeDecorAt;
+                decor.getLocationOnScreen(decorLocation);
+                bounds.set(decorLocation[0], decorLocation[1],
+                        decorLocation[0] + decor.getWidth(),
+                        decorLocation[1] + decor.getHeight());
+                return bounds;
+            }
+            bounds.set(safePlayerRect(playerScreen));
+            return bounds;
         }
 
         private void placeChrome(Rect safePlayer, int[] decorAt) {
@@ -2475,7 +2505,7 @@ public final class MagnifierRecon {
                     / (sourceHeightFraction * bufferHeight);
             final int borderPx = dp(borderThicknessDp);
             zoomWindow.setPadding(borderPx, borderPx, borderPx, borderPx);
-            final Rect safeZoomBounds = safePlayerRect(playerScreen);
+            final Rect safeZoomBounds = zoomWindowBounds(playerScreen);
             if (safeZoomBounds.isEmpty()) {
                 zoomHiddenForUnsafeBounds = true;
                 if (zoomWindow.getVisibility() != View.GONE) zoomWindow.setVisibility(View.GONE);
