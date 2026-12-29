@@ -154,14 +154,19 @@ jobs:
           else
             CHANGE_REASON='--upstream-changed'
           fi
-          # Every published dev prerelease plus the version the previous sync
-          # recorded, so a rerun after a failed release never reuses a counter.
-          PUBLISHED="$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases?per_page=100" \
+          # Every published dev prerelease and every dev tag, plus the version
+          # the previous sync recorded, so a rerun after a failed release never
+          # reuses a version and an existing tag moves the third number.
+          RELEASES="$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases?per_page=100" \
             --jq '.[] | select(.prerelease == true) | .tag_name | select(test("^v[0-9]+\\.[0-9]+\\.[0-9]+-dev\\.[0-9]+$")) | ltrimstr("v")')"
+          TAGS="$(git ls-remote --tags --refs origin 'refs/tags/v[0-9]*' | \
+            awk '{ tag=$2; sub("^refs/tags/v", "", tag); if (tag ~ /^[0-9]+\.[0-9]+\.[0-9]+-dev\.[0-9]+$/) print tag }')"
+          PUBLISHED="$(printf '%s\n%s\n' "$RELEASES" "$TAGS" | sed '/^[[:space:]]*$/d' | sort -u)"
           VERSION="$(printf '%s\n' "$PUBLISHED" | python3 .github/scripts/fork_version.py dev \
             --upstream-version "$UPSTREAM_VERSION" \
             --published-file - \
             --last-version "$STATE_DEV_VERSION" \
+            --last-upstream-version "$STATE_UPSTREAM_VERSION" \
             "$CHANGE_REASON")"
           echo "Dev prerelease version $VERSION derived from upstream $UPSTREAM_VERSION ($CHANGE_REASON)."
           jq -n \
