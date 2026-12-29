@@ -1,10 +1,6 @@
 name: CI-gated upstream sync and prerelease
 
 on:
-  push:
-    branches: [main]
-    paths:
-      - .github/workflows/upstream_sync.yml
   schedule:
     - cron: '17 8 * * 1'
   workflow_dispatch:
@@ -68,24 +64,38 @@ jobs:
           git config user.name 'github-actions[bot]'
           git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
           git remote add upstream https://github.com/MorpheApp/morphe-patches.git
-          # Do not auto-follow tags from either remote. The fork and upstream
-          # can publish the same dev tag names for different commits.
-          git fetch --no-tags upstream +refs/heads/dev:refs/remotes/upstream/dev
+          # Sync from upstream's latest *released* dev tag, never the upstream
+          # dev branch head: unreleased commits there must not publish a fork
+          # prerelease. Resolve the tag before fetching it so no upstream tag
+          # enters the fork namespace (both repos reuse dev tag names), and
+          # never auto-follow tags from either remote.
           git fetch --no-tags origin +refs/heads/dev:refs/remotes/origin/dev
           OLD_DEV="$(git rev-parse origin/dev)"
-          UPSTREAM_DEV="$(git rev-parse upstream/dev)"
-          # Upstream's own dev version is what the fork's dev version is derived
-          # from. An unreadable one stops the run before anything is built.
-          UPSTREAM_VERSION="$(git show "$UPSTREAM_DEV:gradle.properties" | sed -n 's/^version = //p' | tail -n 1)"
-          test -n "$UPSTREAM_VERSION"
+          UPSTREAM_TAG="$(git ls-remote --tags --refs upstream 'refs/tags/v[0-9]*' | \
+            awk '{ tag=$2; sub("^refs/tags/", "", tag); if (tag ~ /^v[0-9]+\.[0-9]+\.[0-9]+-dev\.[0-9]+$/) print tag }' | \
+            sort -V | tail -n 1)"
+          test -n "$UPSTREAM_TAG"
+          [[ "$UPSTREAM_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+-dev\.[0-9]+$ ]]
+          UPSTREAM_VERSION="${UPSTREAM_TAG#v}"
+          git fetch --no-tags upstream "refs/tags/$UPSTREAM_TAG"
+          UPSTREAM_COMMIT="$(git rev-parse 'FETCH_HEAD^{commit}')"
+          # The released tag must name the version inside the tagged tree. An
+          # unreadable or mismatched version stops the run before anything is
+          # built.
+          UPSTREAM_TREE_VERSION="$(git show "$UPSTREAM_COMMIT:gradle.properties" | sed -n 's/^version = //p' | tail -n 1)"
+          test -n "$UPSTREAM_TREE_VERSION"
+          if [[ "$UPSTREAM_TREE_VERSION" != "$UPSTREAM_VERSION" ]]; then
+            echo "Upstream tag $UPSTREAM_TAG contains version $UPSTREAM_TREE_VERSION; refusing to sync." >&2
+            exit 1
+          fi
           python3 .github/scripts/fork_version.py dev-base --upstream-version "$UPSTREAM_VERSION"
-          # The candidate tree is rebuilt on every run even when upstream dev has
-          # no new commits, so changes to the fork's own features, overlay scripts
-          # or workflows still reach dev. The state comparison below skips the
-          # commit when nothing actually changed.
-          git switch --force-create automation/upstream-sync "$UPSTREAM_DEV"
+          # The candidate tree is rebuilt from the latest released dev tag on
+          # every run even when upstream has no new release, so changes to the
+          # fork's own features, overlay scripts or workflows still reach dev.
+          # The state comparison below skips the commit when nothing changed.
+          git switch --force-create automation/upstream-sync "$UPSTREAM_COMMIT"
           git checkout "$OLD_DEV" -- \
-            AGENTS.md .github/workflows/release.yml .github/workflows/open_pull_request.yml \
+            .github/workflows/release.yml .github/workflows/open_pull_request.yml \
             .github/workflows/build_pull_request.yml .releaserc README.md \
             extensions/youtube/src/main/java/app/morphe/extension/youtube/videoplayer/MagnifierRecon.java \
             patches/src/main/kotlin/app/morphe/patches/youtube/layout/player/buttons/MagnifierReconPatch.kt
@@ -103,6 +113,7 @@ jobs:
           # from the same ref so main and dev share one source of truth.
           git checkout "$GITHUB_SHA" -- \
             .gitattributes \
+            AGENTS.md \
             .github/scripts/fork_features.py \
             .github/scripts/fork_version.py \
             .github/scripts/test_fork_features.py \
@@ -133,26 +144,41 @@ jobs:
           SOURCE_HASH="$(python3 .github/scripts/fork_features.py source-hash)"
           STATE_FILE=".dev-sync-state.json"
           read_state() { git show "$OLD_DEV:$STATE_FILE" 2>/dev/null | jq -r --arg key "$1" '.[$key] // ""' 2>/dev/null || true; }
+          STATE_TAG="$(read_state upstream_dev_tag)"
           STATE_UPSTREAM="$(read_state upstream_dev_commit)"
           STATE_UPSTREAM_VERSION="$(read_state upstream_version)"
           STATE_SOURCE="$(read_state source_hash)"
           STATE_DEV_VERSION="$(read_state dev_version)"
-          # Publish only when upstream's dev commit or version moved, or when the
-          # fork's own feature sources changed. A rerun, the previous release
-          # commit, or a commit that only touched files outside the hash (the
-          # automation, the extension unit test, docs) leaves the published
-          # prerelease alone instead of minting a new number.
-          if [[ "$STATE_UPSTREAM" == "$UPSTREAM_DEV" && \
-                "$STATE_UPSTREAM_VERSION" == "$UPSTREAM_VERSION" && \
-                "$STATE_SOURCE" == "$SOURCE_HASH" ]]; then
-            echo 'Upstream dev and fork feature sources are unchanged since the last dev prerelease; nothing to publish.'
-            echo 'updated=false' >> "$GITHUB_OUTPUT"
-            exit 0
-          fi
-          if [[ "$STATE_UPSTREAM" == "$UPSTREAM_DEV" && "$STATE_UPSTREAM_VERSION" == "$UPSTREAM_VERSION" ]]; then
+          CHANGE_REASON='--upstream-changed'
+          # Publish only when upstream's latest released dev tag changed, or
+          # when the fork's own feature sources changed. Unreleased upstream
+          # commits are never synced, so they cannot publish anything. Newer
+          # state records the released tag directly; legacy state recorded an
+          # upstream dev branch head that already contained commits after the
+          # same released tag, so compare the fork hash at that recorded tree
+          # instead of treating the tag as a rollback or a fork change.
+          if [[ "$STATE_UPSTREAM_VERSION" == "$UPSTREAM_VERSION" && \
+                ( -z "$STATE_TAG" || "$STATE_TAG" == "$UPSTREAM_TAG" ) ]]; then
+            FORK_SOURCE_HASH="$SOURCE_HASH"
+            if [[ -z "$STATE_TAG" && -n "$STATE_UPSTREAM" ]]; then
+              LEGACY_TREE="$RUNNER_TEMP/legacy-fork-source"
+              rm -rf "$LEGACY_TREE"
+              git worktree add --detach "$LEGACY_TREE" "$STATE_UPSTREAM"
+              FORK_SOURCE_HASH="$(
+                cd "$LEGACY_TREE"
+                python3 "$GITHUB_WORKSPACE/.github/scripts/apply_magnifier_overlay.py" \
+                  --source-ref "$GITHUB_SHA" >&2
+                git add -A
+                python3 "$GITHUB_WORKSPACE/.github/scripts/fork_features.py" source-hash
+              )"
+              git worktree remove --force "$LEGACY_TREE"
+            fi
+            if [[ "$FORK_SOURCE_HASH" == "$STATE_SOURCE" ]]; then
+              echo 'Upstream released dev tag and fork feature sources are unchanged since the last dev prerelease; nothing to publish.'
+              echo 'updated=false' >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
             CHANGE_REASON='--fork-only'
-          else
-            CHANGE_REASON='--upstream-changed'
           fi
           # Every published dev prerelease and every dev tag, plus the version
           # the previous sync recorded, so a rerun after a failed release never
@@ -170,11 +196,12 @@ jobs:
             "$CHANGE_REASON")"
           echo "Dev prerelease version $VERSION derived from upstream $UPSTREAM_VERSION ($CHANGE_REASON)."
           jq -n \
-            --arg upstream_dev_commit "$UPSTREAM_DEV" \
+            --arg upstream_dev_tag "$UPSTREAM_TAG" \
+            --arg upstream_dev_commit "$UPSTREAM_COMMIT" \
             --arg upstream_version "$UPSTREAM_VERSION" \
             --arg source_hash "$SOURCE_HASH" \
             --arg dev_version "$VERSION" \
-            '{upstream_dev_commit: $upstream_dev_commit, upstream_version: $upstream_version, source_hash: $source_hash, dev_version: $dev_version}' \
+            '{upstream_dev_tag: $upstream_dev_tag, upstream_dev_commit: $upstream_dev_commit, upstream_version: $upstream_version, source_hash: $source_hash, dev_version: $dev_version}' \
             > "$STATE_FILE"
           # gradle.properties carries the version the prerelease publishes, so the
           # tested and linted bundle is the one the release step uploads.
@@ -196,7 +223,7 @@ jobs:
           fi
           git commit -m 'fix: sync upstream dev patches with magnifier and Ambient mode'
           echo "old_dev=$OLD_DEV" >> "$GITHUB_OUTPUT"
-          echo "upstream_dev=$UPSTREAM_DEV" >> "$GITHUB_OUTPUT"
+          echo "upstream_commit=$UPSTREAM_COMMIT" >> "$GITHUB_OUTPUT"
           echo "sync_tree=$SYNC_TREE" >> "$GITHUB_OUTPUT"
           echo "dev_version=$VERSION" >> "$GITHUB_OUTPUT"
           echo 'updated=true' >> "$GITHUB_OUTPUT"
@@ -238,7 +265,7 @@ jobs:
         shell: bash
         env:
           OLD_DEV: ${{ steps.prepare.outputs.old_dev }}
-          UPSTREAM_DEV: ${{ steps.prepare.outputs.upstream_dev }}
+          UPSTREAM_COMMIT: ${{ steps.prepare.outputs.upstream_commit }}
           SYNC_TREE: ${{ steps.prepare.outputs.sync_tree }}
         run: |
           set -euo pipefail
@@ -250,7 +277,7 @@ jobs:
             GIT_AUTHOR_EMAIL='41898282+github-actions[bot]@users.noreply.github.com' \
             GIT_COMMITTER_NAME='github-actions[bot]' \
             GIT_COMMITTER_EMAIL='41898282+github-actions[bot]@users.noreply.github.com' \
-            git commit-tree "$SYNC_TREE" -p "$OLD_DEV" -p "$UPSTREAM_DEV")"
+            git commit-tree "$SYNC_TREE" -p "$OLD_DEV" -p "$UPSTREAM_COMMIT")"
           git push origin "$sync_commit:refs/heads/dev"
 
       - name: Open failure issue
