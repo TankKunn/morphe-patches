@@ -117,6 +117,20 @@ class NextDevVersionTest(unittest.TestCase):
             "2.9.3-dev.6",
         )
 
+    def test_new_upstream_dev_tag_after_the_last_release_moves_only_the_counter(self):
+        # The fork is at 2.9.1-dev.6 for the v2.9.0-dev.6 tag. The next
+        # released tag v2.9.0-dev.7 derives 2.9.1-dev.7, not a fork-only raise.
+        self.assertEqual(
+            fv.next_dev_version(
+                "2.9.0-dev.7",
+                published=["2.9.1-dev.4", "2.9.1-dev.6"],
+                last_version="2.9.1-dev.6",
+                upstream_changed=True,
+                last_upstream_version="2.9.0-dev.6",
+            ),
+            "2.9.1-dev.7",
+        )
+
     def test_upstream_move_past_a_fork_only_release_keeps_the_raised_third_number(self):
         # 2.9.2-dev.6 was published for a fork-only change; upstream's dev.7
         # derives 2.9.1-dev.7, which sorts behind it under Morphe Manager, so
